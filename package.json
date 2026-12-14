@@ -1,0 +1,45 @@
+{
+  "name": "my-react-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "eslint .",
+    "preview": "vite preview",
+    "prepare": "husky",
+    "format": "prettier --write .",
+    "fix": "eslint --fix ."
+  },
+  "dependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^25.9.9",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.1.2",
+    "eslint": "^10.13.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "eslint-plugin-simple-import-sort": "^13.0.0",
+    "globals": "^17.13.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.4.0",
+    "prettier": "3.9.10",
+    "prettier-plugin-css-order": "^2.2.0",
+    "typescript": "~6.0.2",
+    "typescript-eslint": "^8.72.1",
+    "vite": "^8.3.5"
+  },
+  "lint-staged": {
+    "*.{js?(x),ts?(x)}": [
+      "eslint --max-warnings 0",
+      "prettier --write --ignore-unknown"
+    ],
+    "!*.{js?(x),ts?(x)}": "prettier --write --ignore-unknown"
+  }
+}
