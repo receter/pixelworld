@@ -1,0 +1,385 @@
+import type { WebSocket } from "ws";
+
+import {
+  type ClientMessage,
+  type Dir,
+  isDir,
+  isOrigin,
+  MAX_COORD,
+  MAX_LIBRARY_NAME,
+  ORIGIN,
+  type PlayerState,
+  type ServerMessage,
+} from "../shared/protocol.ts";
+import { newSessionToken, verifyPassword } from "./auth.ts";
+import type { Store, UserRow, WorldRow } from "./db.ts";
+
+const AUTH_TIMEOUT_MS = 60_000;
+const MAX_FAILED_LOGINS = 5;
+// Movement token bucket: short bursts are fine (network jitter), sustained speed is capped.
+const MOVE_BURST = 4;
+const MOVE_REFILL_MS = 80;
+
+interface Client {
+  ws: WebSocket;
+  user?: { id: number; name: string };
+  token?: string;
+  room?: Room;
+  player?: PlayerState;
+  moveBudget: number;
+  moveBudgetAt: number;
+  failedLogins: number;
+}
+
+class Room {
+  readonly world: WorldRow;
+  readonly clients = new Set<Client>();
+
+  constructor(world: WorldRow) {
+    this.world = world;
+  }
+
+  broadcast(message: ServerMessage, except?: Client) {
+    const data = JSON.stringify(message);
+    for (const client of this.clients) {
+      if (client !== except) sendRaw(client.ws, data);
+    }
+  }
+}
+
+function sendRaw(ws: WebSocket, data: string) {
+  if (ws.readyState === ws.OPEN) ws.send(data);
+}
+
+function send(client: Client, message: ServerMessage) {
+  sendRaw(client.ws, JSON.stringify(message));
+}
+
+const isCoord = (value: unknown): value is number =>
+  Number.isInteger(value) && Math.abs(value as number) <= MAX_COORD;
+
+function dirBetween(dx: number, dy: number): Dir {
+  if (dx === 1) return "right";
+  if (dx === -1) return "left";
+  if (dy === -1) return "up";
+  return "down";
+}
+
+export class GameServer {
+  private readonly store: Store;
+  private readonly rooms = new Map<number, Room>();
+
+  constructor(store: Store) {
+    this.store = store;
+  }
+
+  handleConnection(ws: WebSocket) {
+    const client: Client = {
+      ws,
+      moveBudget: MOVE_BURST,
+      moveBudgetAt: Date.now(),
+      failedLogins: 0,
+    };
+
+    const authTimer = setTimeout(() => {
+      if (!client.user) ws.close(4001, "Login timeout");
+    }, AUTH_TIMEOUT_MS);
+
+    ws.on("message", (data) => {
+      let message: ClientMessage;
+      try {
+        message = JSON.parse(data.toString()) as ClientMessage;
+      } catch {
+        send(client, { t: "error", message: "Malformed message" });
+        return;
+      }
+      try {
+        this.handleMessage(client, message);
+      } catch (error) {
+        console.error("[game] failed to handle message", message.t, error);
+        send(client, { t: "error", message: "Server error" });
+      }
+    });
+
+    ws.on("close", () => {
+      clearTimeout(authTimer);
+      this.leave(client);
+    });
+  }
+
+  private handleMessage(client: Client, message: ClientMessage) {
+    if (typeof message !== "object" || message === null) return;
+
+    if (!client.user || !client.room || !client.player) {
+      if (message.t === "login") this.login(client, message);
+      else if (message.t === "resume") this.resume(client, message);
+      else send(client, { t: "authError", message: "Please log in first" });
+      return;
+    }
+
+    switch (message.t) {
+      case "move":
+        return this.move(client, message.x, message.y);
+      case "face":
+        return this.face(client, message.dir);
+      case "setTile":
+        return this.setTile(client, message);
+      case "clearTile":
+        return this.clearTile(client, message.x, message.y);
+      case "librarySave":
+        return this.librarySave(client, message);
+      case "libraryDelete":
+        return this.libraryDelete(client, message.id);
+      case "logout":
+        if (client.token) this.store.deleteSession(client.token);
+        client.ws.close(1000, "Logged out");
+        return;
+      case "login":
+      case "resume":
+        send(client, { t: "error", message: "Already logged in" });
+        return;
+    }
+  }
+
+  // Authentication
+
+  private login(
+    client: Client,
+    message: Extract<ClientMessage, { t: "login" }>,
+  ) {
+    const name = typeof message.name === "string" ? message.name.trim() : "";
+    const password =
+      typeof message.password === "string" ? message.password : "";
+    const user = name ? this.store.findUserByName(name) : undefined;
+
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      client.failedLogins++;
+      send(client, { t: "authError", message: "Wrong name or password" });
+      if (client.failedLogins >= MAX_FAILED_LOGINS) {
+        client.ws.close(4003, "Too many failed logins");
+      }
+      return;
+    }
+
+    const token = newSessionToken();
+    this.store.createSession(token, user.id);
+    this.join(client, user, token, message.world);
+  }
+
+  private resume(
+    client: Client,
+    message: Extract<ClientMessage, { t: "resume" }>,
+  ) {
+    const token = typeof message.token === "string" ? message.token : "";
+    const user = token ? this.store.findSessionUser(token) : undefined;
+    if (!user) {
+      send(client, {
+        t: "authError",
+        message: "Your session expired, please log in again",
+      });
+      return;
+    }
+    this.join(client, user, token, message.world);
+  }
+
+  private join(
+    client: Client,
+    user: UserRow,
+    token: string,
+    worldName: unknown,
+  ) {
+    const world =
+      typeof worldName === "string"
+        ? this.store.findWorld(worldName)
+        : undefined;
+    if (!world) {
+      send(client, { t: "authError", message: `Unknown world "${worldName}"` });
+      return;
+    }
+
+    let room = this.rooms.get(world.id);
+    if (!room) {
+      room = new Room(world);
+      this.rooms.set(world.id, room);
+    }
+
+    // One connection per player: a new login replaces the old one.
+    for (const other of room.clients) {
+      if (other.user?.id === user.id) {
+        send(other, {
+          t: "kicked",
+          message: "You logged in from another window",
+        });
+        this.leave(other);
+        other.ws.close(4002, "Replaced by a newer connection");
+      }
+    }
+
+    const saved = this.store.getPosition(user.id, world.id);
+    const player: PlayerState = {
+      id: user.id,
+      name: user.name,
+      x: saved?.x ?? ORIGIN.x,
+      y: saved?.y ?? ORIGIN.y,
+      dir: saved && isDir(saved.dir) ? saved.dir : "down",
+    };
+
+    client.user = { id: user.id, name: user.name };
+    client.token = token;
+    client.room = room;
+    client.player = player;
+
+    send(client, {
+      t: "welcome",
+      token,
+      you: player,
+      world: { name: world.name, tileSize: world.tile_size },
+      tiles: this.store.listTiles(world.id),
+      library: this.store.listLibrary(world.id),
+      players: [...room.clients].flatMap((c) => (c.player ? [c.player] : [])),
+    });
+    room.clients.add(client);
+    room.broadcast({ t: "playerJoined", player }, client);
+    console.log(`[game] ${user.name} joined ${world.name}`);
+  }
+
+  private leave(client: Client) {
+    const { room, player, user } = client;
+    if (!room || !player || !user || !room.clients.has(client)) return;
+    room.clients.delete(client);
+    room.broadcast({ t: "playerLeft", id: player.id });
+    console.log(`[game] ${user.name} left ${room.world.name}`);
+  }
+
+  // Movement
+
+  private move(client: Client, x: unknown, y: unknown) {
+    const room = client.room!;
+    const player = client.player!;
+
+    const now = Date.now();
+    client.moveBudget = Math.min(
+      MOVE_BURST,
+      client.moveBudget + (now - client.moveBudgetAt) / MOVE_REFILL_MS,
+    );
+    client.moveBudgetAt = now;
+
+    const valid =
+      isCoord(x) &&
+      isCoord(y) &&
+      Math.abs(x - player.x) + Math.abs(y - player.y) === 1 &&
+      client.moveBudget >= 1 &&
+      this.store.isWalkable(room.world.id, x, y);
+
+    if (!valid) {
+      send(client, {
+        t: "position",
+        x: player.x,
+        y: player.y,
+        dir: player.dir,
+      });
+      return;
+    }
+
+    client.moveBudget -= 1;
+    player.dir = dirBetween(x - player.x, y - player.y);
+    player.x = x;
+    player.y = y;
+    this.store.savePosition(player.id, room.world.id, player);
+    room.broadcast(
+      { t: "playerMoved", id: player.id, x, y, dir: player.dir },
+      client,
+    );
+  }
+
+  private face(client: Client, dir: unknown) {
+    const player = client.player!;
+    if (!isDir(dir) || dir === player.dir) return;
+    player.dir = dir;
+    this.store.savePosition(player.id, client.room!.world.id, player);
+    client.room!.broadcast(
+      { t: "playerMoved", id: player.id, x: player.x, y: player.y, dir },
+      client,
+    );
+  }
+
+  // Editing
+
+  private decodePixels(room: Room, pixels: unknown): Buffer | undefined {
+    if (typeof pixels !== "string") return undefined;
+    const bytes = Buffer.from(pixels, "base64");
+    const expected = room.world.tile_size * room.world.tile_size * 4;
+    return bytes.length === expected ? bytes : undefined;
+  }
+
+  private setTile(
+    client: Client,
+    message: Extract<ClientMessage, { t: "setTile" }>,
+  ) {
+    const room = client.room!;
+    const { x, y } = message;
+    const pixels = this.decodePixels(room, message.pixels);
+    if (!isCoord(x) || !isCoord(y) || !pixels) {
+      send(client, { t: "error", message: "Invalid tile" });
+      return;
+    }
+    // The origin is the spawn point, so it must stay walkable.
+    const walkable = isOrigin(x, y) ? true : message.walkable === true;
+    this.store.upsertTile(
+      room.world.id,
+      x,
+      y,
+      pixels,
+      walkable,
+      client.user!.id,
+    );
+    room.broadcast({
+      t: "tile",
+      tile: { x, y, pixels: pixels.toString("base64"), walkable },
+    });
+  }
+
+  private clearTile(client: Client, x: unknown, y: unknown) {
+    const room = client.room!;
+    if (!isCoord(x) || !isCoord(y)) return;
+    if (isOrigin(x, y)) {
+      send(client, {
+        t: "error",
+        message:
+          "The origin tile is where players spawn, so it can't be removed",
+      });
+      return;
+    }
+    this.store.deleteTile(room.world.id, x, y);
+    room.broadcast({ t: "tileCleared", x, y });
+  }
+
+  private librarySave(
+    client: Client,
+    message: Extract<ClientMessage, { t: "librarySave" }>,
+  ) {
+    const room = client.room!;
+    const name = typeof message.name === "string" ? message.name.trim() : "";
+    const pixels = this.decodePixels(room, message.pixels);
+    if (!name || name.length > MAX_LIBRARY_NAME || !pixels) {
+      send(client, { t: "error", message: "Invalid library tile" });
+      return;
+    }
+    const item = this.store.addLibraryItem(
+      room.world.id,
+      name,
+      pixels,
+      message.walkable === true,
+      client.user!.id,
+    );
+    room.broadcast({ t: "libraryAdded", item });
+  }
+
+  private libraryDelete(client: Client, id: unknown) {
+    const room = client.room!;
+    if (!Number.isInteger(id)) return;
+    if (this.store.deleteLibraryItem(room.world.id, id as number)) {
+      room.broadcast({ t: "libraryDeleted", id: id as number });
+    }
+  }
+}

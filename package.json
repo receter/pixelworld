@@ -1,11 +1,15 @@
 {
-  "name": "my-react-app",
+  "name": "pixelworld",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k -n server,web -c green,cyan \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "node --watch server/index.ts",
+    "dev:web": "vite",
     "build": "tsc -b && vite build",
+    "start": "node server/index.ts",
+    "add-user": "node server/add-user.ts",
     "lint": "eslint .",
     "preview": "vite preview",
     "prepare": "husky",
@@ -14,14 +18,17 @@
   },
   "dependencies": {
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^25.9.9",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^10.1.0",
     "eslint": "^10.13.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",

@@ -1,0 +1,78 @@
+/* Shared retro building blocks: chunky panels and buttons with hard shadows. */
+
+.panel {
+  box-shadow: var(--hard-shadow);
+  border: 2px solid var(--line);
+  background: var(--panel);
+}
+
+.button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  border: 2px solid var(--line);
+  border-radius: 0;
+  background: var(--panel-raised);
+  padding: 6px 12px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  border-color: #5a5874;
+  background: #2b2938;
+}
+
+.button:active:not(:disabled) {
+  transform: translate(1px, 1px);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.primary {
+  border-color: #000;
+  background: var(--green);
+  color: #0d1a06;
+  font-weight: 700;
+}
+
+.primary:hover:not(:disabled) {
+  border-color: #000;
+  background: #7bd03f;
+}
+
+.danger {
+  color: #ff9b80;
+}
+
+.danger:hover:not(:disabled) {
+  border-color: var(--red);
+  background: #3a1e18;
+}
+
+.input {
+  border: 2px solid var(--line);
+  border-radius: 0;
+  background: #0d0c12;
+  padding: 7px 10px;
+  min-height: 34px;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+.kbd {
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  background: var(--panel-raised);
+  padding: 0 4px;
+  color: var(--ink);
+  font-size: 11px;
+}

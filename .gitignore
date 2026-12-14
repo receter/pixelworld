@@ -26,3 +26,6 @@ dist-ssr
 
 # Claude Code
 .claude/*.local.*
+
+# Game database
+data
