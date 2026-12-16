@@ -1,0 +1,50 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Pixelworld is a multiplayer top-down pixel world that players build together in the browser. See [README.md](README.md) for controls, environment variables and the Docker deployment.
+
+## Commands
+
+```bash
+npm run dev        # Game server (node --watch, port 3001) and Vite together
+npm run build      # Type-check everything and build the client into dist/
+npm start          # Game server only; also serves dist/
+npm run lint       # ESLint
+npm run format     # Prettier
+npx tsc -b         # Type-check all three projects (app, node, server)
+npm run add-user -- <name> <password>   # Create a player or reset a password
+```
+
+There is no test framework. Type-check with `npx tsc -b` (the pre-push hook does too), not `npx tsc --noEmit`: the root `tsconfig.json` only has references, so that checks nothing.
+
+`npm run dev` uses the real world in `data/pixelworld.db`. To try something without touching it, run a second instance with its own database and port (Vite's proxy follows `PORT`):
+
+```bash
+PORT=3996 DB_FILE=/tmp/pixelworld-test.db npm run dev
+```
+
+A new database gets world `world1` and player `receter` / `12345`. Each player can only be connected once: logging in again disconnects the other window.
+
+## Architecture
+
+Three parts: `shared/` (message types), `server/` and `src/` (client). All communication is JSON over one WebSocket at `/ws`, typed by `ClientMessage` and `ServerMessage` in `shared/protocol.ts`. A new feature usually starts there, then gets a case in `GameServer.handleMessage` and one in `GameClient.handle`.
+
+**Server.** Node runs the TypeScript directly, without a build. In `server/` and `shared/` that means only erasable syntax (no enums or parameter properties), `.ts` extensions in imports, and `import type` for types. Message contents are untrusted and validated by hand in `server/game.ts`. All SQL is in `Store` in `server/db.ts`, using the synchronous `node:sqlite`. The schema is only `CREATE TABLE IF NOT EXISTS`, so changing an existing table needs a migration.
+
+**Client state.** `GameClient` owns the socket and the client's copy of the world, and is created once in `App.tsx`. It has two kinds of state:
+
+- `UiState` is immutable and read by React through `useSyncExternalStore`.
+- `tiles`, `others` and `me` are mutable and read directly by the canvas. React only learns about tile changes through the `tilesVersion` counter.
+
+**Canvas.** `GameView` runs the game loop: input, movement, camera and drawing. The local player moves immediately and the server sends a `position` message if it rejects a step.
+
+**Live editing.** The tile editor has no draft: `GameClient.editTile` changes the local tile immediately and sends it, throttled per cell. The server broadcasts edits to everyone including the sender, with `by` set to the editor's player id. Until our own edit has come back, changes to that cell by others are ignored, because the server applies ours last. This keeps all clients on the same final tile, and edits not confirmed before a connection drop are sent again after reconnecting.
+
+**One resolution.** Everything inside the world is drawn in world pixels (the pixels of that world's tiles, whose size differs per world) at whole positions into a small scene canvas, which is then scaled up once. Never draw directly to the screen canvas, use smooth shapes or `fillText`, or scale sprites to the tile size. Text inside the world goes through `pixelText.ts`.
+
+**Rules that span client and server**
+
+- A cell without a tile is empty, black and not walkable.
+- The origin tile (0, 0) is the spawn point: it can't be removed and is always walkable.
+- Tile pixels are RGBA, base64 in messages and blobs in the database. Their length depends on the world's tile size, as do library tiles, so the library belongs to one world.
