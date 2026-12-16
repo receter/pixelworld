@@ -28,6 +28,11 @@ export const MAX_COORD = 1_000_000;
 
 export const MAX_LIBRARY_NAME = 40;
 
+export const MAX_INTERACTION_TEXT = 160;
+
+/** What happens when a player interacts with a tile. More kinds can follow. */
+export type Interaction = { kind: "text"; text: string };
+
 export interface WorldInfo {
   name: string;
   tileSize: number;
@@ -39,6 +44,18 @@ export interface TileData {
   /** Base64 of tileSize * tileSize RGBA bytes, row by row. */
   pixels: string;
   walkable: boolean;
+  /** Null when the tile isn't interactable. */
+  interaction: Interaction | null;
+}
+
+/** A text shown in the world above a tile, for everyone at the same time. */
+export interface WorldText {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  /** The player who triggered it, and who can close it early. */
+  by: number;
 }
 
 export interface LibraryItem {
@@ -63,7 +80,18 @@ export type ClientMessage =
   | { t: "logout" }
   | { t: "move"; x: number; y: number; dir: Dir }
   | { t: "face"; dir: Dir }
-  | { t: "setTile"; x: number; y: number; pixels: string; walkable: boolean }
+  /** The server works out the target from the player's position and facing. */
+  | { t: "interact" }
+  /** Closes the texts this player triggered. */
+  | { t: "dismissTexts" }
+  | {
+      t: "setTile";
+      x: number;
+      y: number;
+      pixels: string;
+      walkable: boolean;
+      interaction: Interaction | null;
+    }
   | { t: "clearTile"; x: number; y: number }
   | { t: "librarySave"; name: string; pixels: string; walkable: boolean }
   | { t: "libraryDelete"; id: number };
@@ -78,6 +106,7 @@ export type ServerMessage =
       tiles: TileData[];
       library: LibraryItem[];
       players: PlayerState[];
+      texts: WorldText[];
     }
   /** `by` is the player who made the edit; they receive it too, as confirmation. */
   | { t: "tile"; tile: TileData; by: number }
@@ -87,6 +116,8 @@ export type ServerMessage =
   | { t: "playerMoved"; id: number; x: number; y: number; dir: Dir }
   /** Server correction of your own position, e.g. after a rejected move. */
   | { t: "position"; x: number; y: number; dir: Dir }
+  | { t: "textShown"; text: WorldText }
+  | { t: "textHidden"; id: number }
   | { t: "libraryAdded"; item: LibraryItem }
   | { t: "libraryDeleted"; id: number }
   | { t: "error"; message: string }

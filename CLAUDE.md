@@ -30,7 +30,7 @@ A new database gets world `world1` and player `receter` / `12345`. Each player c
 
 Three parts: `shared/` (message types), `server/` and `src/` (client). All communication is JSON over one WebSocket at `/ws`, typed by `ClientMessage` and `ServerMessage` in `shared/protocol.ts`. A new feature usually starts there, then gets a case in `GameServer.handleMessage` and one in `GameClient.handle`.
 
-**Server.** Node runs the TypeScript directly, without a build. In `server/` and `shared/` that means only erasable syntax (no enums or parameter properties), `.ts` extensions in imports, and `import type` for types. Message contents are untrusted and validated by hand in `server/game.ts`. All SQL is in `Store` in `server/db.ts`, using the synchronous `node:sqlite`. The schema is only `CREATE TABLE IF NOT EXISTS`, so changing an existing table needs a migration.
+**Server.** Node runs the TypeScript directly, without a build. In `server/` and `shared/` that means only erasable syntax (no enums or parameter properties), `.ts` extensions in imports, and `import type` for types. Message contents are untrusted and validated by hand in `server/game.ts`. All SQL is in `Store` in `server/db.ts`, using the synchronous `node:sqlite`. The schema is only `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table also needs an `addMissingColumn` call in the `Store` constructor.
 
 **Client state.** `GameClient` owns the socket and the client's copy of the world, and is created once in `App.tsx`. It has two kinds of state:
 
@@ -40,6 +40,8 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 **Canvas.** `GameView` runs the game loop: input, movement, camera and drawing. The local player moves immediately and the server sends a `position` message if it rejects a step.
 
 **Live editing.** The tile editor has no draft: `GameClient.editTile` changes the local tile immediately and sends it, throttled per cell. The server broadcasts edits to everyone including the sender, with `by` set to the editor's player id. Until our own edit has come back, changes to that cell by others are ignored, because the server applies ours last. This keeps all clients on the same final tile, and edits not confirmed before a connection drop are sent again after reconnecting.
+
+**Interactions.** A tile's `interaction` is null or an object with a `kind` (only `text` so far), stored as JSON. `interactionTarget` in `shared/interaction.ts` holds the rules for what a player can interact with; the client uses it for the indicator and the server to act, so `interact` messages carry no target. Texts in the world belong to the server: it alone starts and ends them (`Room.showText`, `hideTexts`), so clients never run their own timers for them.
 
 **One resolution.** Everything inside the world is drawn in world pixels (the pixels of that world's tiles, whose size differs per world) at whole positions into a small scene canvas, which is then scaled up once. Never draw directly to the screen canvas, use smooth shapes or `fillText`, or scale sprites to the tile size. Text inside the world goes through `pixelText.ts`.
 

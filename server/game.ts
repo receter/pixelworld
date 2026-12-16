@@ -1,15 +1,19 @@
 import type { WebSocket } from "ws";
 
+import { interactionTarget } from "../shared/interaction.ts";
 import {
   type ClientMessage,
   type Dir,
+  type Interaction,
   isDir,
   isOrigin,
   MAX_COORD,
+  MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
   ORIGIN,
   type PlayerState,
   type ServerMessage,
+  type WorldText,
 } from "../shared/protocol.ts";
 import { newSessionToken, verifyPassword } from "./auth.ts";
 import type { Store, UserRow, WorldRow } from "./db.ts";
@@ -19,6 +23,9 @@ const MAX_FAILED_LOGINS = 5;
 // Movement token bucket: short bursts are fine (network jitter), sustained speed is capped.
 const MOVE_BURST = 4;
 const MOVE_REFILL_MS = 80;
+// Texts stay long enough to read: a base time plus some for every character.
+const TEXT_BASE_MS = 3000;
+const TEXT_MS_PER_CHARACTER = 60;
 
 interface Client {
   ws: WebSocket;
@@ -34,6 +41,12 @@ interface Client {
 class Room {
   readonly world: WorldRow;
   readonly clients = new Set<Client>();
+  /** Texts showing right now, by id. */
+  private readonly texts = new Map<
+    number,
+    { text: WorldText; timer: NodeJS.Timeout }
+  >();
+  private lastTextId = 0;
 
   constructor(world: WorldRow) {
     this.world = world;
@@ -43,6 +56,33 @@ class Room {
     const data = JSON.stringify(message);
     for (const client of this.clients) {
       if (client !== except) sendRaw(client.ws, data);
+    }
+  }
+
+  visibleTexts(): WorldText[] {
+    return [...this.texts.values()].map(({ text }) => text);
+  }
+
+  /** Shows a text above a tile for everyone, replacing one already there. */
+  showText(x: number, y: number, content: string, by: number) {
+    this.hideTexts((text) => text.x === x && text.y === y);
+    const id = ++this.lastTextId;
+    const text: WorldText = { id, x, y, text: content, by };
+    const duration = TEXT_BASE_MS + TEXT_MS_PER_CHARACTER * content.length;
+    const timer = setTimeout(
+      () => this.hideTexts((other) => other.id === id),
+      duration,
+    );
+    this.texts.set(id, { text, timer });
+    this.broadcast({ t: "textShown", text });
+  }
+
+  hideTexts(matches: (text: WorldText) => boolean) {
+    for (const [id, { text, timer }] of this.texts) {
+      if (!matches(text)) continue;
+      clearTimeout(timer);
+      this.texts.delete(id);
+      this.broadcast({ t: "textHidden", id });
     }
   }
 }
@@ -57,6 +97,15 @@ function send(client: Client, message: ServerMessage) {
 
 const isCoord = (value: unknown): value is number =>
   Number.isInteger(value) && Math.abs(value as number) <= MAX_COORD;
+
+/** Returns undefined when the value isn't a valid interaction (or null). */
+function parseInteraction(value: unknown): Interaction | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "object") return undefined;
+  const { kind, text } = value as Partial<Interaction>;
+  if (kind !== "text" || typeof text !== "string") return undefined;
+  return text.length <= MAX_INTERACTION_TEXT ? { kind, text } : undefined;
+}
 
 function dirBetween(dx: number, dy: number): Dir {
   if (dx === 1) return "right";
@@ -122,6 +171,10 @@ export class GameServer {
         return this.move(client, message.x, message.y);
       case "face":
         return this.face(client, message.dir);
+      case "interact":
+        return this.interact(client);
+      case "dismissTexts":
+        return client.room.hideTexts((text) => text.by === client.user!.id);
       case "setTile":
         return this.setTile(client, message);
       case "clearTile":
@@ -237,6 +290,7 @@ export class GameServer {
       tiles: this.store.listTiles(world.id),
       library: this.store.listLibrary(world.id),
       players: [...room.clients].flatMap((c) => (c.player ? [c.player] : [])),
+      texts: room.visibleTexts(),
     });
     room.clients.add(client);
     room.broadcast({ t: "playerJoined", player }, client);
@@ -303,6 +357,16 @@ export class GameServer {
     );
   }
 
+  private interact(client: Client) {
+    const room = client.room!;
+    const target = interactionTarget(client.player!, (x, y) =>
+      this.store.getTileRules(room.world.id, x, y),
+    );
+    if (!target) return;
+    const text = target.interaction.text.trim() || "...";
+    room.showText(target.x, target.y, text, client.user!.id);
+  }
+
   // Editing
 
   private decodePixels(room: Room, pixels: unknown): Buffer | undefined {
@@ -319,7 +383,8 @@ export class GameServer {
     const room = client.room!;
     const { x, y } = message;
     const pixels = this.decodePixels(room, message.pixels);
-    if (!isCoord(x) || !isCoord(y) || !pixels) {
+    const interaction = parseInteraction(message.interaction);
+    if (!isCoord(x) || !isCoord(y) || !pixels || interaction === undefined) {
       send(client, { t: "error", message: "Invalid tile" });
       return;
     }
@@ -331,11 +396,12 @@ export class GameServer {
       y,
       pixels,
       walkable,
+      interaction,
       client.user!.id,
     );
     room.broadcast({
       t: "tile",
-      tile: { x, y, pixels: pixels.toString("base64"), walkable },
+      tile: { x, y, pixels: pixels.toString("base64"), walkable, interaction },
       by: client.user!.id,
     });
   }

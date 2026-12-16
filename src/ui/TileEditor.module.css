@@ -248,6 +248,11 @@
   outline: 2px solid #000;
 }
 
+.interactionText {
+  width: 100%;
+  resize: vertical;
+}
+
 /* Library */
 
 .library {

@@ -28,6 +28,7 @@ export function seed(store: Store) {
       grassPixels(world.tile_size),
       true,
       null,
+      null,
     );
     console.log(`[seed] created origin tile in "${world.name}"`);
   }

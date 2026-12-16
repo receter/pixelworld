@@ -6,7 +6,13 @@ import {
   type Walker,
   walkerPosition,
 } from "./GameClient.ts";
-import { drawPixelText } from "./pixelText.ts";
+import {
+  drawBubble,
+  drawIndicator,
+  INDICATOR_HEIGHT,
+  INDICATOR_WIDTH,
+} from "./interactionArt.ts";
+import { drawLabel } from "./pixelText.ts";
 import { drawCharacter, type Frame, FRAME_SIZE, HEAD_TOP } from "./sprites.ts";
 
 const WALK_MS = 200;
@@ -229,7 +235,11 @@ export class GameView {
         break;
       case "Escape":
         // With the tile editor open, the editor handles Escape itself.
-        if (!this.client.getSnapshot().selected) this.client.setMode("play");
+        if (this.client.getSnapshot().mode === "play") {
+          this.client.dismissTexts();
+        } else if (!this.client.getSnapshot().selected) {
+          this.client.setMode("play");
+        }
         break;
       case "KeyF":
         if (document.fullscreenElement) void document.exitFullscreen();
@@ -258,10 +268,14 @@ export class GameView {
     return last;
   }
 
-  // Pointer, edit mode only: click selects a cell, drag pans (right/middle drag always pans)
+  // Pointer. Play mode: right-click interacts, like "use" in Minecraft.
+  // Edit mode: click selects a cell, drag pans (right/middle drag always pans).
 
   private onPointerDown(e: PointerEvent) {
-    if (this.client.getSnapshot().mode !== "edit") return;
+    if (this.client.getSnapshot().mode !== "edit") {
+      if (e.button === 2) this.client.interact();
+      return;
+    }
     const pan = e.button === 1 || e.button === 2;
     this.canvas.setPointerCapture(e.pointerId);
     this.pointer = {
@@ -482,6 +496,7 @@ export class GameView {
       const sy = oy + tile.y * ts;
       scene.drawImage(tile.canvas, sx, sy);
       if (edit && !tile.walkable) this.drawBlocked(sx, sy, ts);
+      if (edit && tile.interaction) drawLabel(scene, "!", sx + ts - 3, sy + 8);
     }
 
     if (edit) {
@@ -493,6 +508,13 @@ export class GameView {
     }
 
     this.drawPlayers(now, ox, oy, ts);
+    if (!edit) this.drawInteractionIndicator(now, ox, oy, ts);
+    // Above the tile, or above a character standing on it if that is taller.
+    const lift = Math.max(0, Math.round((FRAME_SIZE - ts) / 2));
+    for (const text of client.texts.values()) {
+      const center = ox + (text.x + 0.5) * ts;
+      drawBubble(scene, text, center, oy + text.y * ts - lift);
+    }
 
     if (edit && ui.hovered && !this.pointer?.dragging) {
       this.drawCellOutline(ui.hovered, ox, oy, ts, "rgba(255,255,255,0.9)");
@@ -543,6 +565,31 @@ export class GameView {
     );
   }
 
+  /** Shows what the interact key would do: on the faced tile, or over the player. */
+  private drawInteractionIndicator(
+    now: number,
+    ox: number,
+    oy: number,
+    ts: number,
+  ) {
+    const { me } = this.client;
+    if (!me || now < me.moveStart + me.moveDuration) return;
+    const target = this.client.getInteractionTarget();
+    if (!target) return;
+    for (const { x, y } of this.client.texts.values()) {
+      if (x === target.x && y === target.y) return;
+    }
+
+    const x = ox + target.x * ts + Math.round((ts - INDICATOR_WIDTH) / 2);
+    const standing = target.x === me.x && target.y === me.y;
+    const headTop = Math.round((ts - FRAME_SIZE) / 2) + HEAD_TOP;
+    const y = standing
+      ? headTop - INDICATOR_HEIGHT - 2
+      : Math.round((ts - INDICATOR_HEIGHT) / 2);
+    const bob = Math.floor(now / 400) % 2;
+    drawIndicator(this.scene, x, oy + target.y * ts + y - bob);
+  }
+
   private drawPlayers(now: number, ox: number, oy: number, ts: number) {
     const { client, scene } = this;
     const walkers = [...client.others.values()];
@@ -570,7 +617,7 @@ export class GameView {
       drawCharacter(scene, walker.dir, frame, sx, sy);
       if (walker !== client.me) {
         const center = sx + FRAME_SIZE / 2;
-        drawPixelText(scene, walker.name, center, sy + HEAD_TOP - 1);
+        drawLabel(scene, walker.name, center, sy + HEAD_TOP - 1);
       }
     }
   }

@@ -110,8 +110,12 @@ the same for everyone else.
 ## Controls
 
 **Play mode:** arrow keys or WASD walk, tap a direction to turn in place,
-hold Shift to run. Mouse wheel or `+`/`-` zooms, `F` toggles fullscreen,
-`E` switches to edit mode.
+hold Shift to run. Right-click interacts, as in Minecraft: a small mouse shows
+where that is possible. Tiles you can't walk on are used by facing them, walkable
+ones by standing on them, and the one you face comes first. The text it shows is
+visible to everyone for a few seconds, or until the player who triggered it
+presses `Esc`. Mouse wheel or `+`/`-` zooms, `F` toggles fullscreen, `E` switches
+to edit mode.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
 mouse wheel to zoom, `E` or `Esc` to go back to play mode. Unwalkable tiles are
@@ -122,12 +126,14 @@ everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click
 to pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. The
 one pixel border around the tile shows the neighbouring tiles, each side dimmed until
 you point at it; colors can be picked from it too. Click a library tile to paint it
-into the cell you're editing.
+into the cell you're editing. Tick Interactable to give the tile a text; in edit
+mode these tiles have a "!" in their corner.
 
 ## How it works
 
 ```
 shared/protocol.ts   message types used by both sides
+shared/interaction.ts  which tile a player can interact with
 server/
   index.ts           HTTP server (serves dist/), WebSocket on /ws, heartbeat
   game.ts            login, rooms per world, movement and edit validation
@@ -140,6 +146,7 @@ src/
   game/GameView.ts   canvas loop: input, movement, camera, rendering
   game/sprites.ts    draws the player from assets/Mage-Red.png
   game/pixelText.ts  pixel font for text inside the world
+  game/interactionArt.ts  speech bubble and interaction indicator
   ui/                React login screen, HUD and tile editor
 ```
 

@@ -1,10 +1,16 @@
 import {
+  type InteractionTarget,
+  interactionTarget,
+} from "../../shared/interaction.ts";
+import {
   type ClientMessage,
   type Dir,
+  type Interaction,
   type LibraryItem,
   type PlayerState,
   type ServerMessage,
   type WorldInfo,
+  type WorldText,
 } from "../../shared/protocol.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
 
@@ -13,6 +19,7 @@ export interface Tile {
   y: number;
   pixels: Uint8ClampedArray<ArrayBuffer>;
   walkable: boolean;
+  interaction: Interaction | null;
   canvas: HTMLCanvasElement;
 }
 
@@ -35,7 +42,10 @@ export type Mode = "play" | "edit";
 export type Cell = { x: number; y: number };
 
 /** What a cell holds; null is an empty cell. */
-export type TileContent = Pick<Tile, "pixels" | "walkable"> | null;
+export type TileContent = Pick<
+  Tile,
+  "pixels" | "walkable" | "interaction"
+> | null;
 
 export interface UiState {
   status: Status;
@@ -77,6 +87,8 @@ export class GameClient {
   readonly worldName: string;
   readonly tiles = new Map<string, Tile>();
   readonly others = new Map<number, Walker>();
+  /** Texts showing in the world right now. The server adds and removes them. */
+  readonly texts = new Map<number, WorldText>();
   me: Walker | null = null;
   tileSize = 32;
   /** Pixels at the right edge covered by the tile editor (CSS px). */
@@ -246,8 +258,8 @@ export class GameClient {
         this.setUi({ status: "loggedOut", authError: message.message });
         return;
       case "tile": {
-        const { x, y, pixels, walkable } = message.tile;
-        const content = { pixels: decodePixels(pixels), walkable };
+        const { x, y, pixels, walkable, interaction } = message.tile;
+        const content = { pixels: decodePixels(pixels), walkable, interaction };
         return this.onTileChanged({ x, y }, content, message.by);
       }
       case "tileCleared":
@@ -278,6 +290,12 @@ export class GameClient {
           });
           this.setUi({ position: { x: message.x, y: message.y } });
         }
+        return;
+      case "textShown":
+        this.texts.set(message.text.id, message.text);
+        return;
+      case "textHidden":
+        this.texts.delete(message.id);
         return;
       case "libraryAdded":
         this.setUi({ library: [...this.ui.library, message.item] });
@@ -312,9 +330,14 @@ export class GameClient {
     this.reconnectAttempt = 0;
     this.tileSize = message.world.tileSize;
     this.tiles.clear();
-    for (const { x, y, pixels, walkable } of message.tiles) {
-      this.putTile({ x, y }, { pixels: decodePixels(pixels), walkable });
+    for (const { x, y, pixels, walkable, interaction } of message.tiles) {
+      this.putTile(
+        { x, y },
+        { pixels: decodePixels(pixels), walkable, interaction },
+      );
     }
+    this.texts.clear();
+    for (const text of message.texts) this.texts.set(text.id, text);
     this.others.clear();
     for (const player of message.players) {
       this.others.set(player.id, walkerFrom(player));
@@ -390,13 +413,14 @@ export class GameClient {
       this.tiles.delete(key);
       return;
     }
-    const { pixels, walkable } = content;
+    const { pixels, walkable, interaction } = content;
     const existing = this.tiles.get(key);
     this.tiles.set(key, {
       x,
       y,
       pixels,
       walkable,
+      interaction,
       canvas: pixelsToCanvas(pixels, this.tileSize, existing?.canvas),
     });
   }
@@ -421,6 +445,21 @@ export class GameClient {
 
   face(dir: Dir) {
     this.send({ t: "face", dir });
+  }
+
+  /** What the player could interact with from where they stand and look. */
+  getInteractionTarget(): InteractionTarget | null {
+    return this.me && interactionTarget(this.me, (x, y) => this.getTile(x, y));
+  }
+
+  interact() {
+    if (this.getInteractionTarget()) this.send({ t: "interact" });
+  }
+
+  /** Closes the texts we triggered, for everyone. */
+  dismissTexts() {
+    const mine = [...this.texts.values()].some((t) => t.by === this.me?.id);
+    if (mine) this.send({ t: "dismissTexts" });
   }
 
   // Edit mode
@@ -486,6 +525,7 @@ export class GameClient {
             y,
             pixels: encodePixels(tile.pixels),
             walkable: tile.walkable,
+            interaction: tile.interaction,
           }
         : { t: "clearTile", x, y },
     );

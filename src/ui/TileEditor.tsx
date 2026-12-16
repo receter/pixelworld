@@ -9,8 +9,10 @@ import {
 } from "react";
 
 import {
+  type Interaction,
   isOrigin,
   type LibraryItem,
+  MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
 } from "../../shared/protocol.ts";
 import { isTyping } from "../game/dom.ts";
@@ -181,6 +183,7 @@ export function TileEditor({
   // An empty cell isn't walkable, but usually should be once it is painted.
   const [newTileWalkable, setNewTileWalkable] = useState(true);
   const walkable = origin || (tile?.walkable ?? newTileWalkable);
+  const interaction = tile?.interaction ?? null;
   const [history, setHistory] = useState(NO_HISTORY);
   const [tool, setTool] = useState<Tool>("pencil");
   const [color, setColor] = useState(() => readJson(COLOR_KEY, "#6abe30"));
@@ -260,9 +263,17 @@ export function TileEditor({
   };
 
   const changeWalkable = (next: boolean) => {
-    if (tile) edit({ pixels: tile.pixels, walkable: next });
+    if (tile) edit({ pixels: tile.pixels, walkable: next, interaction });
     else setNewTileWalkable(next);
   };
+
+  const changeInteraction = (next: Interaction | null, undoStep = true) => {
+    if (tile) {
+      edit({ pixels: tile.pixels, walkable, interaction: next }, undoStep);
+    }
+  };
+  // Typing a text is one undo step, however many keys it takes.
+  const typing = useRef(false);
 
   const remove = () => {
     if (!confirmRemove) {
@@ -277,6 +288,7 @@ export function TileEditor({
     edit({
       pixels: decodePixels(item.pixels),
       walkable: origin || item.walkable,
+      interaction, // belongs to the place, not to how it looks
     });
 
   const saveToLibrary = (event: FormEvent) => {
@@ -367,12 +379,13 @@ export function TileEditor({
     const rgb = hexToRgb(color);
     if (tool === "fill") {
       const pixels = floodFill(before, point, rgb);
-      if (pixels !== before || !tile) edit({ pixels, walkable });
+      if (pixels !== before || !tile) edit({ pixels, walkable, interaction });
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     stroke.current = point;
-    edit({ pixels: drawLine(before, point, point, rgb), walkable });
+    const pixels = drawLine(before, point, point, rgb);
+    edit({ pixels, walkable, interaction });
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -386,7 +399,7 @@ export function TileEditor({
     stroke.current = point;
     // The whole stroke is one undo step, made by its first pixel.
     const pixels = drawLine(currentPixels(), from, point, hexToRgb(color));
-    edit({ pixels, walkable }, false);
+    edit({ pixels, walkable, interaction }, false);
   };
 
   const endStroke = () => {
@@ -619,6 +632,50 @@ export function TileEditor({
                 </small>
               </span>
             </label>
+          </section>
+
+          <section className={styles.section}>
+            <label className={styles.toggle}>
+              <input
+                type="checkbox"
+                checked={interaction !== null}
+                disabled={!tile}
+                onChange={(e) =>
+                  changeInteraction(
+                    e.target.checked ? { kind: "text", text: "" } : null,
+                  )
+                }
+              />
+              <span>
+                <strong>Interactable</strong>
+                <small>
+                  {!tile
+                    ? "Paint this empty cell first."
+                    : walkable
+                      ? "Players use it by standing on it."
+                      : "Players use it by facing it."}
+                </small>
+              </span>
+            </label>
+            {interaction && (
+              <textarea
+                className={`${ui.input} ${styles.interactionText}`}
+                rows={3}
+                maxLength={MAX_INTERACTION_TEXT}
+                placeholder="What does it say?"
+                aria-label="Text shown when a player interacts"
+                value={interaction.text}
+                onFocus={() => (typing.current = false)}
+                onChange={(e) => {
+                  const next: Interaction = {
+                    kind: "text",
+                    text: e.target.value,
+                  };
+                  changeInteraction(next, !typing.current);
+                  typing.current = true;
+                }}
+              />
+            )}
           </section>
 
           <section className={styles.section}>

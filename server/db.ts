@@ -2,7 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { Dir, LibraryItem, TileData } from "../shared/protocol.ts";
+import type {
+  Dir,
+  Interaction,
+  LibraryItem,
+  TileData,
+} from "../shared/protocol.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -25,13 +30,14 @@ CREATE TABLE IF NOT EXISTS worlds (
 );
 
 CREATE TABLE IF NOT EXISTS tiles (
-  world_id   INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
-  x          INTEGER NOT NULL,
-  y          INTEGER NOT NULL,
-  pixels     BLOB    NOT NULL,
-  walkable   INTEGER NOT NULL,
-  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  updated_at INTEGER NOT NULL,
+  world_id    INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  x           INTEGER NOT NULL,
+  y           INTEGER NOT NULL,
+  pixels      BLOB    NOT NULL,
+  walkable    INTEGER NOT NULL,
+  interaction TEXT,
+  updated_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at  INTEGER NOT NULL,
   PRIMARY KEY (world_id, x, y)
 );
 
@@ -74,6 +80,8 @@ interface TileRow {
   y: number;
   pixels: Uint8Array;
   walkable: number;
+  /** JSON of an Interaction. */
+  interaction: string | null;
 }
 
 interface LibraryRow {
@@ -106,6 +114,17 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    this.addMissingColumn("tiles", "interaction", "TEXT");
+  }
+
+  /** CREATE TABLE IF NOT EXISTS leaves older databases without newer columns. */
+  private addMissingColumn(table: string, column: string, type: string) {
+    const exists = this.db
+      .prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?")
+      .get(table, column);
+    if (!exists) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
   }
 
   close() {
@@ -182,13 +201,16 @@ export class Store {
 
   listTiles(worldId: number): TileData[] {
     const rows = this.db
-      .prepare("SELECT x, y, pixels, walkable FROM tiles WHERE world_id = ?")
+      .prepare(
+        "SELECT x, y, pixels, walkable, interaction FROM tiles WHERE world_id = ?",
+      )
       .all(worldId) as unknown as TileRow[];
     return rows.map((row) => ({
       x: row.x,
       y: row.y,
       pixels: toBase64(row.pixels),
       walkable: row.walkable === 1,
+      interaction: parseInteraction(row.interaction),
     }));
   }
 
@@ -201,25 +223,53 @@ export class Store {
     return row?.walkable === 1;
   }
 
+  /** The rules of a tile, without its pixels. */
+  getTileRules(worldId: number, x: number, y: number) {
+    const row = this.db
+      .prepare(
+        "SELECT walkable, interaction FROM tiles WHERE world_id = ? AND x = ? AND y = ?",
+      )
+      .get(worldId, x, y) as
+      Pick<TileRow, "walkable" | "interaction"> | undefined;
+    return (
+      row && {
+        walkable: row.walkable === 1,
+        interaction: parseInteraction(row.interaction),
+      }
+    );
+  }
+
   upsertTile(
     worldId: number,
     x: number,
     y: number,
     pixels: Uint8Array,
     walkable: boolean,
+    interaction: Interaction | null,
     userId: number | null,
   ) {
     this.db
       .prepare(
-        `INSERT INTO tiles (world_id, x, y, pixels, walkable, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tiles
+           (world_id, x, y, pixels, walkable, interaction, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (world_id, x, y) DO UPDATE SET
            pixels = excluded.pixels,
            walkable = excluded.walkable,
+           interaction = excluded.interaction,
            updated_by = excluded.updated_by,
            updated_at = excluded.updated_at`,
       )
-      .run(worldId, x, y, pixels, walkable ? 1 : 0, userId, Date.now());
+      .run(
+        worldId,
+        x,
+        y,
+        pixels,
+        walkable ? 1 : 0,
+        interaction && JSON.stringify(interaction),
+        userId,
+        Date.now(),
+      );
   }
 
   deleteTile(worldId: number, x: number, y: number) {
@@ -298,6 +348,10 @@ export class Store {
       )
       .run(userId, worldId, pos.x, pos.y, pos.dir);
   }
+}
+
+function parseInteraction(json: string | null): Interaction | null {
+  return json === null ? null : (JSON.parse(json) as Interaction);
 }
 
 function libraryItemFromRow(row: LibraryRow): LibraryItem {

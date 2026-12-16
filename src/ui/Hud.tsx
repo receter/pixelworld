@@ -91,6 +91,9 @@ export function Hud({ client, ui: state }: Props) {
               <Key>Shift</Key> to run
             </span>
             <span>
+              <strong>Right-click</strong> to interact
+            </span>
+            <span>
               <Key>E</Key> edit mode
             </span>
             <span>
