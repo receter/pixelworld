@@ -42,12 +42,6 @@ export function pixelsToCanvas(
   return canvas;
 }
 
-export function samePixels(a: Uint8ClampedArray, b: Uint8ClampedArray) {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 export type Rgb = [number, number, number];
 
 export function hexToRgb(hex: string): Rgb {

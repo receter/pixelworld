@@ -6,7 +6,8 @@ import {
   type Walker,
   walkerPosition,
 } from "./GameClient.ts";
-import { type Frame, playerSprite } from "./sprites.ts";
+import { drawPixelText } from "./pixelText.ts";
+import { drawCharacter, type Frame, FRAME_SIZE, HEAD_TOP } from "./sprites.ts";
 
 const WALK_MS = 200;
 const RUN_MS = 115;
@@ -34,10 +35,16 @@ const KEY_DIRS: Record<string, Dir> = {
 /**
  * Runs the full-screen canvas: input, movement, camera and drawing.
  * World state lives in GameClient; this class only animates and draws it.
+ *
+ * Everything on the canvas shares one resolution. A world pixel is one pixel of
+ * that world's tiles, and the scene is drawn at one canvas pixel per world
+ * pixel, at whole positions, then scaled up to the screen in a single step.
  */
 export class GameView {
   private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D;
+  private readonly screen: CanvasRenderingContext2D;
+  /** The visible part of the world at one canvas pixel per world pixel. */
+  private readonly scene: CanvasRenderingContext2D;
   private readonly client: GameClient;
   private frame = 0;
   private lastTime = performance.now();
@@ -78,7 +85,10 @@ export class GameView {
 
   constructor(canvas: HTMLCanvasElement, client: GameClient) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: false })!;
+    this.screen = canvas.getContext("2d", { alpha: false })!;
+    this.scene = document
+      .createElement("canvas")
+      .getContext("2d", { alpha: false })!;
     this.client = client;
 
     this.resize();
@@ -138,32 +148,40 @@ export class GameView {
     this.canvas.height = Math.round(window.innerHeight * this.dpr);
   }
 
-  /** Screen offset (device px) of world pixel 0,0. Rounded so pixels stay crisp. */
+  /** Where world pixel 0,0 is in the scene. Always a whole world pixel. */
   private origin(): [number, number] {
     return [
-      Math.round(this.canvas.width / 2 - this.camX * this.zoom),
-      Math.round(this.canvas.height / 2 - this.camY * this.zoom),
+      Math.round(this.canvas.width / 2 / this.zoom - this.camX),
+      Math.round(this.canvas.height / 2 / this.zoom - this.camY),
     ];
   }
 
   private cellAt(clientX: number, clientY: number): Cell {
     const [ox, oy] = this.origin();
     const rect = this.canvas.getBoundingClientRect();
-    const px = (clientX - rect.left) * this.dpr;
-    const py = (clientY - rect.top) * this.dpr;
-    const size = this.client.tileSize * this.zoom;
+    const px = ((clientX - rect.left) * this.dpr) / this.zoom;
+    const py = ((clientY - rect.top) * this.dpr) / this.zoom;
+    const ts = this.client.tileSize;
     return {
-      x: Math.floor((px - ox) / size),
-      y: Math.floor((py - oy) / size),
+      x: Math.floor((px - ox) / ts),
+      y: Math.floor((py - oy) / ts),
     };
+  }
+
+  /** The top left world pixel of the tile a walker is on, and its step progress. */
+  private walkerPixel(walker: Walker, now: number): [number, number, number] {
+    const [x, y, t] = walkerPosition(walker, now);
+    const ts = this.client.tileSize;
+    return [Math.round(x * ts), Math.round(y * ts), t];
   }
 
   private playerCenter(now: number): [number, number] {
     const me = this.client.me;
     if (!me) return [0, 0];
-    const [x, y] = walkerPosition(me, now);
-    const ts = this.client.tileSize;
-    return [(x + 0.5) * ts, (y + 0.5) * ts];
+    // Based on the rounded position, so the player never jitters on screen.
+    const [x, y] = this.walkerPixel(me, now);
+    const half = this.client.tileSize / 2;
+    return [x + half, y + half];
   }
 
   private snapCameraToPlayer() {
@@ -419,8 +437,8 @@ export class GameView {
     const ts = this.client.tileSize;
     const visibleW = this.canvas.width - this.client.rightInset * this.dpr;
     const [ox, oy] = this.origin();
-    const left = ox + cell.x * ts * this.zoom;
-    const top = oy + cell.y * ts * this.zoom;
+    const left = (ox + cell.x * ts) * this.zoom;
+    const top = (oy + cell.y * ts) * this.zoom;
     const size = ts * this.zoom;
     const margin = 24 * this.dpr;
     const fits =
@@ -435,184 +453,125 @@ export class GameView {
     this.startGlide({ x: targetX, y: targetY }, now, 300);
   }
 
-  // Drawing
+  // Drawing. Everything below draws into the scene, in world pixels.
 
   private render(now: number) {
-    const { ctx, canvas, client, zoom } = this;
+    const { canvas, client, scene, screen, zoom } = this;
     const ui = client.getSnapshot();
     const edit = ui.mode === "edit";
     const ts = client.tileSize;
-    const size = ts * zoom;
     const [ox, oy] = this.origin();
 
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const width = Math.ceil(canvas.width / zoom);
+    const height = Math.ceil(canvas.height / zoom);
+    if (scene.canvas.width !== width || scene.canvas.height !== height) {
+      scene.canvas.width = width;
+      scene.canvas.height = height;
+    }
+    scene.fillStyle = "#000";
+    scene.fillRect(0, 0, width, height);
 
-    const x0 = Math.floor(-ox / size);
-    const y0 = Math.floor(-oy / size);
-    const x1 = Math.ceil((canvas.width - ox) / size);
-    const y1 = Math.ceil((canvas.height - oy) / size);
+    const x0 = Math.floor(-ox / ts);
+    const y0 = Math.floor(-oy / ts);
+    const x1 = Math.ceil((width - ox) / ts);
+    const y1 = Math.ceil((height - oy) / ts);
 
     for (const tile of client.tiles.values()) {
       if (tile.x < x0 || tile.x > x1 || tile.y < y0 || tile.y > y1) continue;
-      const sx = ox + tile.x * size;
-      const sy = oy + tile.y * size;
-      ctx.drawImage(tile.canvas, sx, sy, size, size);
-      if (edit && !tile.walkable) this.drawBlocked(sx, sy, size);
+      const sx = ox + tile.x * ts;
+      const sy = oy + tile.y * ts;
+      scene.drawImage(tile.canvas, sx, sy);
+      if (edit && !tile.walkable) this.drawBlocked(sx, sy, ts);
     }
-
-    if (edit) this.drawGrid(ox, oy, size, x0, y0, x1, y1);
-
-    this.drawPlayers(now, ox, oy, size);
 
     if (edit) {
-      if (ui.hovered && !this.pointer?.dragging) {
-        this.drawCellOutline(
-          ui.hovered,
-          ox,
-          oy,
-          size,
-          "rgba(255,255,255,0.9)",
-          2,
-        );
-      }
-      if (ui.selected) {
-        const pulse = 0.65 + 0.35 * Math.sin(now / 180);
-        this.drawCellOutline(
-          ui.selected,
-          ox,
-          oy,
-          size,
-          `rgba(246,196,69,${pulse})`,
-          3,
-        );
-      }
+      scene.fillStyle = "rgba(255,255,255,0.09)";
+      scene.beginPath();
+      for (let x = x0; x <= x1; x++) scene.rect(ox + x * ts, 0, 1, height);
+      for (let y = y0; y <= y1; y++) scene.rect(0, oy + y * ts, width, 1);
+      scene.fill();
     }
+
+    this.drawPlayers(now, ox, oy, ts);
+
+    if (edit && ui.hovered && !this.pointer?.dragging) {
+      this.drawCellOutline(ui.hovered, ox, oy, ts, "rgba(255,255,255,0.9)");
+    }
+    if (edit && ui.selected) {
+      const pulse = 0.65 + 0.35 * Math.sin(now / 180);
+      const color = `rgba(246,196,69,${pulse})`;
+      this.drawCellOutline(ui.selected, ox, oy, ts, color);
+    }
+
+    screen.imageSmoothingEnabled = false;
+    screen.drawImage(scene.canvas, 0, 0, width * zoom, height * zoom);
   }
 
-  private drawBlocked(sx: number, sy: number, size: number) {
-    const { ctx } = this;
-    const inset = Math.max(1, Math.round(this.dpr));
-    ctx.fillStyle = "rgba(224, 60, 60, 0.18)";
-    ctx.fillRect(sx, sy, size, size);
-    ctx.strokeStyle = "rgba(240, 80, 80, 0.85)";
-    ctx.lineWidth = inset;
-    ctx.beginPath();
-    // A small "×" in the corner marks tiles you can't walk on.
-    const m = Math.round(size * 0.08);
-    const s = Math.round(size * 0.18);
-    ctx.moveTo(sx + m, sy + m);
-    ctx.lineTo(sx + m + s, sy + m + s);
-    ctx.moveTo(sx + m + s, sy + m);
-    ctx.lineTo(sx + m, sy + m + s);
-    ctx.stroke();
-  }
-
-  private drawGrid(
-    ox: number,
-    oy: number,
-    size: number,
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-  ) {
-    const { ctx, canvas } = this;
-    ctx.strokeStyle = "rgba(255,255,255,0.09)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = x0; x <= x1; x++) {
-      const sx = ox + x * size + 0.5;
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, canvas.height);
+  /** Tints a tile you can't walk on and puts a small "×" in its corner. */
+  private drawBlocked(sx: number, sy: number, ts: number) {
+    const { scene } = this;
+    scene.fillStyle = "rgba(224, 60, 60, 0.18)";
+    scene.fillRect(sx, sy, ts, ts);
+    const margin = Math.round(ts * 0.08);
+    const last = Math.round(ts * 0.18);
+    scene.fillStyle = "rgba(240, 80, 80, 0.85)";
+    scene.beginPath();
+    for (let i = 0; i <= last; i++) {
+      scene.rect(sx + margin + i, sy + margin + i, 1, 1);
+      scene.rect(sx + margin + last - i, sy + margin + i, 1, 1);
     }
-    for (let y = y0; y <= y1; y++) {
-      const sy = oy + y * size + 0.5;
-      ctx.moveTo(0, sy);
-      ctx.lineTo(canvas.width, sy);
-    }
-    ctx.stroke();
+    scene.fill();
   }
 
   private drawCellOutline(
     cell: Cell,
     ox: number,
     oy: number,
-    size: number,
+    ts: number,
     color: string,
-    width: number,
   ) {
-    const { ctx } = this;
-    const w = Math.max(1, Math.round(width * this.dpr));
-    ctx.strokeStyle = color;
-    ctx.lineWidth = w;
-    ctx.strokeRect(
-      ox + cell.x * size + w / 2,
-      oy + cell.y * size + w / 2,
-      size - w,
-      size - w,
+    const { scene } = this;
+    scene.strokeStyle = color;
+    scene.lineWidth = 1;
+    // Just outside the cell, so it doesn't cover pixels that are being painted.
+    // The half pixel makes the line fill exactly one row of pixels.
+    scene.strokeRect(
+      ox + cell.x * ts - 0.5,
+      oy + cell.y * ts - 0.5,
+      ts + 1,
+      ts + 1,
     );
   }
 
-  private drawPlayers(now: number, ox: number, oy: number, size: number) {
-    const { ctx, client } = this;
+  private drawPlayers(now: number, ox: number, oy: number, ts: number) {
+    const { client, scene } = this;
     const walkers = [...client.others.values()];
     if (client.me) walkers.push(client.me);
 
     const placed = walkers
       .map((walker) => {
-        const [x, y, t] = walkerPosition(walker, now);
+        const [x, y, t] = this.walkerPixel(walker, now);
         return { walker, x, y, t };
       })
       .sort((a, b) => a.y - b.y);
 
-    const unit = size / 16; // device px per sprite pixel
+    // Characters keep their own size and are centred on the tile.
+    const inset = Math.round((ts - FRAME_SIZE) / 2);
     for (const { walker, x, y, t } of placed) {
-      const sx = Math.round(ox + x * size);
-      const sy = Math.round(oy + y * size);
-      const moving = walker.fromX !== walker.x || walker.fromY !== walker.y;
-      // Legs swing during the first half of each step, alternating feet.
+      const sx = ox + x + inset;
+      const sy = oy + y + inset;
+      const moving =
+        t < 1 && (walker.fromX !== walker.x || walker.fromY !== walker.y);
+      // Each step puts one foot forward, then brings the legs back together.
       let frame: Frame = "stand";
-      if (moving && t < 0.5) frame = walker.steps % 2 === 0 ? "stepA" : "stepB";
-      const bob = frame === "stand" ? 0 : Math.round(unit);
+      if (moving && t >= 0.5) frame = "between";
+      else if (moving) frame = walker.steps % 2 === 0 ? "stepA" : "stepB";
 
-      ctx.fillStyle = "rgba(0,0,0,0.28)";
-      ctx.beginPath();
-      ctx.ellipse(
-        sx + size / 2,
-        sy + size - unit * 1.2,
-        size * 0.3,
-        unit * 1.6,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-
-      ctx.drawImage(
-        playerSprite(walker.hue, walker.dir, frame),
-        sx,
-        sy - bob,
-        size,
-        size,
-      );
-
-      if (walker !== client.me)
-        this.drawName(walker.name, sx + size / 2, sy - unit);
+      drawCharacter(scene, walker.dir, frame, sx, sy);
+      if (walker !== client.me) {
+        const center = sx + FRAME_SIZE / 2;
+        drawPixelText(scene, walker.name, center, sy + HEAD_TOP - 1);
+      }
     }
-  }
-
-  private drawName(name: string, cx: number, bottom: number) {
-    const { ctx, dpr } = this;
-    ctx.font = `bold ${Math.round(11 * dpr)}px ui-monospace, Menlo, Consolas, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 3 * dpr;
-    ctx.strokeStyle = "rgba(0,0,0,0.85)";
-    ctx.strokeText(name, cx, bottom);
-    ctx.fillStyle = "#fff";
-    ctx.fillText(name, cx, bottom);
   }
 }

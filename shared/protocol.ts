@@ -79,8 +79,9 @@ export type ServerMessage =
       library: LibraryItem[];
       players: PlayerState[];
     }
-  | { t: "tile"; tile: TileData }
-  | { t: "tileCleared"; x: number; y: number }
+  /** `by` is the player who made the edit; they receive it too, as confirmation. */
+  | { t: "tile"; tile: TileData; by: number }
+  | { t: "tileCleared"; x: number; y: number; by: number }
   | { t: "playerJoined"; player: PlayerState }
   | { t: "playerLeft"; id: number }
   | { t: "playerMoved"; id: number; x: number; y: number; dir: Dir }

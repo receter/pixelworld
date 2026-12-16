@@ -4,7 +4,6 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
-  useReducer,
   useRef,
   useState,
 } from "react";
@@ -15,22 +14,14 @@ import {
   MAX_LIBRARY_NAME,
 } from "../../shared/protocol.ts";
 import { isTyping } from "../game/dom.ts";
-import type { Cell, GameClient, PendingAction } from "../game/GameClient.ts";
-import {
-  colorAt,
-  drawLine,
-  floodFill,
-  type Pixels,
-  type Point,
-} from "../game/paint.ts";
+import type { Cell, GameClient, TileContent } from "../game/GameClient.ts";
+import { colorAt, drawLine, floodFill, type Point } from "../game/paint.ts";
 import {
   blankPixels,
   decodePixels,
   hexToRgb,
   pixelsToCanvas,
-  type Rgb,
   rgbToHex,
-  samePixels,
 } from "../game/pixels.ts";
 import styles from "./TileEditor.module.css";
 import ui from "./ui.module.css";
@@ -83,81 +74,33 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: "picker", label: "Picker", key: "I" },
 ];
 
-// Pixels with undo/redo
-
+// Every edit goes straight into the world, so undo steps are whole cells.
 interface History {
-  pixels: Pixels;
-  past: Pixels[];
-  future: Pixels[];
+  past: TileContent[];
+  future: TileContent[];
 }
 
-type HistoryAction =
-  | { type: "stroke"; from: Point; to: Point; rgb: Rgb; begin: boolean }
-  | { type: "fill"; at: Point; rgb: Rgb }
-  | { type: "load"; pixels: Pixels }
-  | { type: "reset"; pixels: Pixels }
-  | { type: "undo" }
-  | { type: "redo" };
-
-function historyReducer(state: History, action: HistoryAction): History {
-  const remember = (pixels: Pixels): History =>
-    pixels === state.pixels
-      ? state
-      : {
-          pixels,
-          past: [...state.past.slice(1 - UNDO_LIMIT), state.pixels],
-          future: [],
-        };
-
-  switch (action.type) {
-    case "stroke": {
-      const pixels = drawLine(state.pixels, action.from, action.to, action.rgb);
-      // A stroke's first segment makes the undo entry; later segments extend it.
-      return action.begin ? remember(pixels) : { ...state, pixels };
-    }
-    case "fill":
-      return remember(floodFill(state.pixels, action.at, action.rgb));
-    case "load":
-      return remember(action.pixels);
-    case "reset":
-      return { pixels: action.pixels, past: [], future: [] };
-    case "undo":
-      if (!state.past.length) return state;
-      return {
-        pixels: state.past[state.past.length - 1],
-        past: state.past.slice(0, -1),
-        future: [state.pixels, ...state.future],
-      };
-    case "redo":
-      if (!state.future.length) return state;
-      return {
-        pixels: state.future[0],
-        past: [...state.past, state.pixels],
-        future: state.future.slice(1),
-      };
-  }
-}
+const NO_HISTORY: History = { past: [], future: [] };
 
 // Helpers
 
-interface Snapshot {
-  pixels: Pixels;
-  walkable: boolean;
-  exists: boolean;
-}
-
-function snapshotOf(
+/** Fills the canvas with the cell and its neighbors, the cell starting at `offset`. */
+function drawSurroundings(
+  ctx: CanvasRenderingContext2D,
   client: GameClient,
   cell: Cell,
-  tileSize: number,
-): Snapshot {
-  const tile = client.getTile(cell.x, cell.y);
-  return {
-    pixels: tile ? tile.pixels.slice() : blankPixels(tileSize),
-    // New tiles are usually meant to be walked on.
-    walkable: tile?.walkable ?? true,
-    exists: tile !== undefined,
-  };
+  offset: number,
+) {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const size = client.tileSize;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const tile = client.getTile(cell.x + dx, cell.y + dy);
+      if (!tile) continue;
+      ctx.drawImage(tile.canvas, offset + dx * size, offset + dy * size);
+    }
+  }
 }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -167,6 +110,34 @@ function readJson<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+
+function isOnTile({ x, y }: Point, tileSize: number) {
+  return x >= 0 && y >= 0 && x < tileSize && y < tileSize;
+}
+
+type Side = "top" | "right" | "bottom" | "left";
+
+/** The side of the border a pixel is on, or null when it is on the tile. */
+function borderSide({ x, y }: Point, tileSize: number): Side | null {
+  if (y < 0) return "top";
+  if (y >= tileSize) return "bottom";
+  if (x < 0) return "left";
+  if (x >= tileSize) return "right";
+  return null;
+}
+
+/** The border in reading order around the tile; corners belong to two sides. */
+const BORDER_PARTS: Side[][] = [
+  ["top", "left"],
+  ["top"],
+  ["top", "right"],
+  ["left"],
+  [], // the tile itself
+  ["right"],
+  ["bottom", "left"],
+  ["bottom"],
+  ["bottom", "right"],
+];
 
 /** Editor pixel size: as large as fits the window, between 4 and 14 screen px. */
 function useCellSize(tileSize: number) {
@@ -181,7 +152,8 @@ function useCellSize(tileSize: number) {
 
 function cellSizeFor(tileSize: number) {
   const room = Math.min(window.innerHeight - 380, window.innerWidth - 480, 448);
-  return Math.max(4, Math.min(14, Math.floor(room / tileSize)));
+  // Two more than the tile, for the border of neighboring pixels.
+  return Math.max(4, Math.min(14, Math.floor(room / (tileSize + 2))));
 }
 
 // The editor
@@ -191,8 +163,8 @@ interface Props {
   cell: Cell;
   tileSize: number;
   tilesVersion: number;
+  selectedChanges: number;
   library: LibraryItem[];
-  pending: PendingAction | null;
 }
 
 export function TileEditor({
@@ -200,18 +172,16 @@ export function TileEditor({
   cell,
   tileSize,
   tilesVersion,
+  selectedChanges,
   library,
-  pending,
 }: Props) {
   const origin = isOrigin(cell.x, cell.y);
-  const [initial] = useState(() => snapshotOf(client, cell, tileSize));
-  const [baseline, setBaseline] = useState(initial);
-  const [history, dispatch] = useReducer(historyReducer, {
-    pixels: initial.pixels,
-    past: [],
-    future: [],
-  });
-  const [walkable, setWalkable] = useState(initial.walkable);
+  // The world is the only copy of the tile; there is no separate draft.
+  const tile = client.getTile(cell.x, cell.y);
+  // An empty cell isn't walkable, but usually should be once it is painted.
+  const [newTileWalkable, setNewTileWalkable] = useState(true);
+  const walkable = origin || (tile?.walkable ?? newTileWalkable);
+  const [history, setHistory] = useState(NO_HISTORY);
   const [tool, setTool] = useState<Tool>("pencil");
   const [color, setColor] = useState(() => readJson(COLOR_KEY, "#6abe30"));
   const [recent, setRecent] = useState<string[]>(() =>
@@ -220,35 +190,14 @@ export function TileEditor({
   const [hover, setHover] = useState<Point | null>(null);
   const [libraryName, setLibraryName] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [seenVersion, setSeenVersion] = useState(tilesVersion);
+  const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
 
-  const pixels = history.pixels;
-  const dirty =
-    !samePixels(pixels, baseline.pixels) || walkable !== baseline.walkable;
-
-  // The tile changed on the server (our own placement echoing back, or another
-  // player). Adopt it, unless we have unsaved work that would be lost.
-  if (tilesVersion !== seenVersion) {
-    setSeenVersion(tilesVersion);
-    const server = snapshotOf(client, cell, tileSize);
-    const changed =
-      server.exists !== baseline.exists ||
-      server.walkable !== baseline.walkable ||
-      !samePixels(server.pixels, baseline.pixels);
-    if (changed) {
-      setBaseline(server);
-      if (!dirty) {
-        dispatch({ type: "reset", pixels: server.pixels });
-        setWalkable(server.walkable);
-      }
-    }
+  // Another player changed this tile: undoing would wipe out their work.
+  if (selectedChanges !== seenChanges) {
+    setSeenChanges(selectedChanges);
+    setHistory(NO_HISTORY);
   }
-
-  useEffect(() => {
-    client.setEditorDirty(dirty);
-  }, [client, dirty]);
-  useEffect(() => () => client.setEditorDirty(false), [client]);
 
   useEffect(() => {
     localStorage.setItem(COLOR_KEY, JSON.stringify(color));
@@ -277,10 +226,42 @@ export function TileEditor({
 
   // Actions
 
-  const place = () => {
-    const finalWalkable = origin || walkable;
-    client.placeTile(cell.x, cell.y, pixels, finalWalkable);
-    setBaseline({ pixels, walkable: finalWalkable, exists: true });
+  // Handlers read the cell from the client, because a fast stroke can fire
+  // several events before React renders again.
+  const currentContent = (): TileContent =>
+    client.getTile(cell.x, cell.y) ?? null;
+  const currentPixels = () => currentContent()?.pixels ?? blankPixels(tileSize);
+
+  const edit = (content: TileContent, undoStep = true) => {
+    const before = currentContent();
+    client.editTile(cell, content);
+    if (!undoStep) return;
+    setHistory(({ past }) => ({
+      past: [...past.slice(1 - UNDO_LIMIT), before],
+      future: [],
+    }));
+  };
+
+  const undo = () => {
+    const { past, future } = history;
+    if (!past.length) return;
+    setHistory({
+      past: past.slice(0, -1),
+      future: [currentContent(), ...future],
+    });
+    client.editTile(cell, past[past.length - 1]);
+  };
+
+  const redo = () => {
+    const { past, future } = history;
+    if (!future.length) return;
+    setHistory({ past: [...past, currentContent()], future: future.slice(1) });
+    client.editTile(cell, future[0]);
+  };
+
+  const changeWalkable = (next: boolean) => {
+    if (tile) edit({ pixels: tile.pixels, walkable: next });
+    else setNewTileWalkable(next);
   };
 
   const remove = () => {
@@ -288,21 +269,21 @@ export function TileEditor({
       setConfirmRemove(true);
       return;
     }
-    client.removeTile(cell.x, cell.y);
-    client.setEditorDirty(false);
+    client.editTile(cell, null);
     client.closeEditor();
   };
 
-  const loadLibraryTile = (item: LibraryItem) => {
-    dispatch({ type: "load", pixels: decodePixels(item.pixels) });
-    if (!origin) setWalkable(item.walkable);
-  };
+  const loadLibraryTile = (item: LibraryItem) =>
+    edit({
+      pixels: decodePixels(item.pixels),
+      walkable: origin || item.walkable,
+    });
 
   const saveToLibrary = (event: FormEvent) => {
     event.preventDefault();
     const name = libraryName.trim();
     if (!name) return;
-    client.saveToLibrary(name, pixels, origin || walkable);
+    client.saveToLibrary(name, currentPixels(), walkable);
     setLibraryName("");
   };
 
@@ -320,7 +301,6 @@ export function TileEditor({
     if (event.key === "Escape") {
       event.stopImmediatePropagation();
       if (isTyping(event.target)) (event.target as HTMLElement).blur();
-      else if (pending) client.resolvePending(false);
       else client.closeEditor();
       return;
     }
@@ -328,13 +308,11 @@ export function TileEditor({
     const mod = event.ctrlKey || event.metaKey;
     if (mod && event.code === "KeyZ") {
       event.preventDefault();
-      dispatch({ type: event.shiftKey ? "redo" : "undo" });
+      if (event.shiftKey) redo();
+      else undo();
     } else if (mod && event.code === "KeyY") {
       event.preventDefault();
-      dispatch({ type: "redo" });
-    } else if (mod && event.code === "KeyS") {
-      event.preventDefault();
-      place();
+      redo();
     } else if (!mod && !event.altKey) {
       const shortcut = TOOLS.find((t) => `Key${t.key}` === event.code);
       if (shortcut) setTool(shortcut.id);
@@ -350,63 +328,65 @@ export function TileEditor({
 
   const stroke = useRef<Point | null>(null);
 
+  /** The pixel under the pointer. The border around the tile is at -1 and tileSize. */
   const pointAt = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
+    const pixels = tileSize + 2;
     const point = {
-      x: Math.floor(((event.clientX - rect.left) / rect.width) * tileSize),
-      y: Math.floor(((event.clientY - rect.top) / rect.height) * tileSize),
+      x: Math.floor(((event.clientX - rect.left) / rect.width) * pixels) - 1,
+      y: Math.floor(((event.clientY - rect.top) / rect.height) * pixels) - 1,
     };
-    const inside =
-      point.x >= 0 && point.y >= 0 && point.x < tileSize && point.y < tileSize;
-    return { point, inside };
+    return { point, onTile: isOnTile(point, tileSize) };
+  };
+
+  /** The color of a pixel of this tile or, outside of it, of a neighboring one. */
+  const worldColorAt = ({ x, y }: Point) => {
+    const dx = Math.floor(x / tileSize);
+    const dy = Math.floor(y / tileSize);
+    const source = client.getTile(cell.x + dx, cell.y + dy);
+    if (!source) return "#000000";
+    const inSource = { x: x - dx * tileSize, y: y - dy * tileSize };
+    return rgbToHex(colorAt(source.pixels, inSource));
   };
 
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
-    const { point, inside } = pointAt(event);
-    if (!inside) return;
+    const { point, onTile } = pointAt(event);
     event.preventDefault();
     const pick =
       event.button === 2 ||
       event.altKey ||
       (event.button === 0 && tool === "picker");
     if (pick) {
-      setColor(rgbToHex(colorAt(pixels, point)));
+      setColor(worldColorAt(point));
       if (tool === "picker" && event.button === 0) setTool("pencil");
       return;
     }
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !onTile) return;
     rememberColor(color);
+    const before = currentPixels();
+    const rgb = hexToRgb(color);
     if (tool === "fill") {
-      dispatch({ type: "fill", at: point, rgb: hexToRgb(color) });
+      const pixels = floodFill(before, point, rgb);
+      if (pixels !== before || !tile) edit({ pixels, walkable });
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     stroke.current = point;
-    dispatch({
-      type: "stroke",
-      from: point,
-      to: point,
-      rgb: hexToRgb(color),
-      begin: true,
-    });
+    edit({ pixels: drawLine(before, point, point, rgb), walkable });
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
-    const { point, inside } = pointAt(event);
-    const next = inside ? point : null;
+    const { point, onTile } = pointAt(event);
+    const from = stroke.current;
+    const next = onTile || !from ? point : null;
     setHover((prev) =>
       prev?.x === next?.x && prev?.y === next?.y ? prev : next,
     );
-    const from = stroke.current;
     if (!from || (from.x === point.x && from.y === point.y)) return;
     stroke.current = point;
-    dispatch({
-      type: "stroke",
-      from,
-      to: point,
-      rgb: hexToRgb(color),
-      begin: false,
-    });
+    // The whole stroke is one undo step, made by its first pixel.
+    const pixels = drawLine(currentPixels(), from, point, hexToRgb(color));
+    edit({ pixels, walkable }, false);
   };
 
   const endStroke = () => {
@@ -415,45 +395,52 @@ export function TileEditor({
 
   // Drawing the grid and the in-context preview
 
+  const hoveredSide = hover && borderSide(hover, tileSize);
+
   const gridRef = useRef<HTMLCanvasElement>(null);
-  const bufferRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = gridRef.current!;
     const dpr = window.devicePixelRatio || 1;
-    const size = Math.round(tileSize * cellSize * dpr);
+    const pixels = tileSize + 2;
+    const size = Math.round(pixels * cellSize * dpr);
     if (canvas.width !== size) {
       canvas.width = size;
       canvas.height = size;
     }
+
+    // The tile with a one pixel border of its neighbors.
+    const buffer = document.createElement("canvas");
+    buffer.width = pixels;
+    buffer.height = pixels;
+    const bufferCtx = buffer.getContext("2d")!;
+    drawSurroundings(bufferCtx, client, cell, 1);
+
     const ctx = canvas.getContext("2d")!;
     ctx.imageSmoothingEnabled = false;
-    bufferRef.current = pixelsToCanvas(
-      pixels,
-      tileSize,
-      bufferRef.current ?? undefined,
-    );
-    ctx.drawImage(bufferRef.current, 0, 0, size, size);
+    ctx.drawImage(buffer, 0, 0, size, size);
 
-    const step = size / tileSize;
-    const lines = (every: number, color: string) => {
+    const step = size / pixels;
+    const lines = (from: number, to: number, every: number, style: string) => {
+      const start = Math.round(from * step);
+      const end = Math.round(to * step);
       ctx.beginPath();
-      for (let i = every; i < tileSize; i += every) {
+      for (let i = from; i <= to; i += every) {
         const v = Math.round(i * step) + 0.5;
-        ctx.moveTo(v, 0);
-        ctx.lineTo(v, size);
-        ctx.moveTo(0, v);
-        ctx.lineTo(size, v);
+        ctx.moveTo(v, start);
+        ctx.lineTo(v, end);
+        ctx.moveTo(start, v);
+        ctx.lineTo(end, v);
       }
-      ctx.strokeStyle = color;
+      ctx.strokeStyle = style;
       ctx.lineWidth = 1;
       ctx.stroke();
     };
-    if (cellSize >= 6) lines(1, "rgba(255,255,255,0.07)");
-    lines(8, "rgba(255,255,255,0.2)");
+    if (cellSize >= 6) lines(0, pixels, 1, "rgba(255,255,255,0.07)");
+    lines(1, tileSize + 1, 8, "rgba(255,255,255,0.2)");
 
     if (hover) {
-      const x = Math.round(hover.x * step);
-      const y = Math.round(hover.y * step);
+      const x = Math.round((hover.x + 1) * step);
+      const y = Math.round((hover.y + 1) * step);
       const s = Math.round(step);
       ctx.lineWidth = Math.max(1, Math.round(dpr));
       ctx.strokeStyle = "#000";
@@ -461,34 +448,19 @@ export function TileEditor({
       ctx.strokeStyle = "#fff";
       ctx.strokeRect(x + 1.5, y + 1.5, s - 3, s - 3);
     }
-  }, [pixels, hover, tileSize, cellSize]);
+  }, [client, cell, tilesVersion, hover, tileSize, cellSize]);
 
   const previewRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = previewRef.current!;
     canvas.width = tileSize * 3;
     canvas.height = tileSize * 3;
-    const ctx = canvas.getContext("2d")!;
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const neighbor = client.getTile(cell.x + dx, cell.y + dy);
-        if (neighbor && (dx || dy)) {
-          ctx.drawImage(
-            neighbor.canvas,
-            (dx + 1) * tileSize,
-            (dy + 1) * tileSize,
-          );
-        }
-      }
-    }
-    ctx.putImageData(new ImageData(pixels, tileSize), tileSize, tileSize);
-  }, [client, cell.x, cell.y, pixels, tileSize, tilesVersion]);
+    drawSurroundings(canvas.getContext("2d")!, client, cell, tileSize);
+  }, [client, cell, tileSize, tilesVersion]);
 
   // Layout
 
-  const gridPx = tileSize * cellSize;
+  const gridPx = (tileSize + 2) * cellSize;
 
   return (
     <aside
@@ -501,10 +473,7 @@ export function TileEditor({
           Tile ({cell.x}, {cell.y})
         </h2>
         {origin && <span className={styles.badge}>origin</span>}
-        {!baseline.exists && <span className={styles.badge}>new</span>}
-        {dirty && (
-          <span className={`${styles.badge} ${styles.unsaved}`}>unsaved</span>
-        )}
+        {!tile && <span className={styles.badge}>empty</span>}
         <button
           className={`${ui.button} ${styles.close}`}
           onClick={() => client.closeEditor()}
@@ -532,7 +501,7 @@ export function TileEditor({
             <span className={styles.spacer} />
             <button
               className={`${ui.button} ${styles.tool}`}
-              onClick={() => dispatch({ type: "undo" })}
+              onClick={undo}
               disabled={!history.past.length}
               title="Undo (Ctrl+Z)"
             >
@@ -540,27 +509,46 @@ export function TileEditor({
             </button>
             <button
               className={`${ui.button} ${styles.tool}`}
-              onClick={() => dispatch({ type: "redo" })}
+              onClick={redo}
               disabled={!history.future.length}
               title="Redo (Ctrl+Shift+Z)"
             >
               Redo
             </button>
           </div>
-          <canvas
-            ref={gridRef}
-            className={styles.grid}
-            style={{ width: gridPx, height: gridPx }}
-            data-tool={tool}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={endStroke}
-            onPointerCancel={endStroke}
-            onPointerLeave={() => setHover(null)}
-            onContextMenu={(e) => e.preventDefault()}
-          />
+          <div className={styles.gridFrame}>
+            <canvas
+              ref={gridRef}
+              className={styles.grid}
+              style={{ width: gridPx, height: gridPx }}
+              data-tool={hoveredSide && tool !== "picker" ? "none" : tool}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={endStroke}
+              onPointerCancel={endStroke}
+              onPointerLeave={() => setHover(null)}
+              onContextMenu={(e) => e.preventDefault()}
+            />
+            <div
+              className={styles.borderDim}
+              style={{
+                gridTemplate: `${cellSize}px 1fr ${cellSize}px / ${cellSize}px 1fr ${cellSize}px`,
+              }}
+              aria-hidden
+            >
+              {BORDER_PARTS.map((sides) => (
+                <span
+                  key={sides.join()}
+                  data-dim={
+                    sides.length > 0 &&
+                    !(hoveredSide && sides.includes(hoveredSide))
+                  }
+                />
+              ))}
+            </div>
+          </div>
           <p className={styles.hint}>
-            Right-click or Alt+click picks a color from the tile
+            Right-click or Alt+click picks a color, also from the border
           </p>
         </div>
 
@@ -614,18 +602,20 @@ export function TileEditor({
             <label className={styles.toggle}>
               <input
                 type="checkbox"
-                checked={origin || walkable}
+                checked={walkable}
                 disabled={origin}
-                onChange={(e) => setWalkable(e.target.checked)}
+                onChange={(e) => changeWalkable(e.target.checked)}
               />
               <span>
                 <strong>Walkable</strong>
                 <small>
                   {origin
                     ? "The origin is the spawn point, so it stays walkable."
-                    : walkable
-                      ? "Players can walk onto this tile."
-                      : "Players can't enter this tile."}
+                    : !tile
+                      ? "Applies once you paint this empty cell."
+                      : walkable
+                        ? "Players can walk onto this tile."
+                        : "Players can't enter this tile."}
                 </small>
               </span>
             </label>
@@ -683,7 +673,7 @@ export function TileEditor({
         <button
           className={`${ui.button} ${ui.danger}`}
           onClick={remove}
-          disabled={origin || !baseline.exists}
+          disabled={origin || !tile}
           title={
             origin
               ? "The origin can't be removed"
@@ -696,56 +686,7 @@ export function TileEditor({
         <button className={ui.button} onClick={() => client.closeEditor()}>
           Close
         </button>
-        <button
-          className={`${ui.button} ${ui.primary}`}
-          onClick={place}
-          disabled={baseline.exists && !dirty}
-          title="Place tile (Ctrl+S)"
-        >
-          Place tile
-        </button>
       </footer>
-
-      {pending && (
-        <div
-          className={styles.confirm}
-          role="alertdialog"
-          aria-labelledby="unsaved-title"
-        >
-          <div className={`${ui.panel} ${styles.confirmBox}`}>
-            <p id="unsaved-title" className={styles.confirmTitle}>
-              Unsaved changes
-            </p>
-            <p className={styles.confirmText}>
-              Place this tile before you go, or discard your changes?
-            </p>
-            <div className={styles.confirmActions}>
-              <button
-                className={ui.button}
-                onClick={() => client.resolvePending(false)}
-              >
-                Keep editing
-              </button>
-              <button
-                className={`${ui.button} ${ui.danger}`}
-                onClick={() => client.resolvePending(true)}
-              >
-                Discard
-              </button>
-              <button
-                className={`${ui.button} ${ui.primary}`}
-                autoFocus
-                onClick={() => {
-                  place();
-                  client.resolvePending(true);
-                }}
-              >
-                Place tile
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </aside>
   );
 }

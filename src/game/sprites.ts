@@ -1,159 +1,56 @@
 import type { Dir } from "../../shared/protocol.ts";
+import sheetUrl from "../assets/Mage-Red.png";
 
-// A small original walker, 16×16 sprite pixels, drawn at 2× on a 32px tile.
-// o outline · h hair · s skin · e eye · c shirt · d shirt shade · p pants · b boots
+// The character sheet is a grid of 32×32 frames. Each row is one facing,
+// counter-clockwise from the front: down, down-right, right, up-right, up,
+// up-left, left, down-left. Columns 0-3 are standing and walking; the rest
+// (weapons, getting hurt, ...) isn't used yet.
 
-const HEAD_FRONT = [
-  ".....oooooo.....",
-  "....ohhhhhho....",
-  "...ohhhhhhhho...",
-  "...ohhhhhhhho...",
-  "...ohssssssho...",
-  "...osesssseso...",
-  "...osssssssso...",
-  "....osssssso....",
+/** Width and height of one frame. One sprite pixel is one world pixel. */
+export const FRAME_SIZE = 32;
+/** Where the hat starts, from the top of the frame. */
+export const HEAD_TOP = 5;
+
+const ROWS: Record<Dir, number> = { down: 0, right: 2, up: 4, left: 6 };
+const COLUMNS = { stand: 0, between: 1, stepA: 2, stepB: 3 };
+
+export type Frame = keyof typeof COLUMNS;
+
+/** The shadow under the feet, as [x, y, width] rows of pixels in the frame. */
+const SHADOW = [
+  [12, 21, 8],
+  [10, 22, 12],
+  [10, 23, 12],
+  [12, 24, 8],
 ];
 
-const HEAD_BACK = [
-  ".....oooooo.....",
-  "....ohhhhhho....",
-  "...ohhhhhhhho...",
-  "...ohhhhhhhho...",
-  "...ohhhhhhhho...",
-  "...ohhhhhhhho...",
-  "...ohhhhhhhho...",
-  "....osssssso....",
-];
+const sheet = new Image();
+sheet.src = sheetUrl;
 
-// Facing left; facing right is the mirror image.
-const HEAD_SIDE = [
-  ".....oooooo.....",
-  "....ohhhhhho....",
-  "...ohhhhhhhho...",
-  "...ohhhhhhhho...",
-  "...osssshhhho...",
-  "...osesshhhho...",
-  "...ossssshhho...",
-  "....osssssso....",
-];
-
-const BODY_FRONT = [
-  "..odccccccccdo..",
-  ".osdccccccccdso.",
-  ".osdccccccccdso.",
-  "..oppppppppppo..",
-];
-
-const BODY_SIDE = [
-  "...occcccccco...",
-  "...occcdcccco...",
-  "...occsdcccco...",
-  "...oppppppppo...",
-];
-
-const LEGS_FRONT = {
-  stand: [
-    "..oppppooppppo..",
-    "..oppppooppppo..",
-    "..obbbboobbbbo..",
-    "...oooo..oooo...",
-  ],
-  stepA: [
-    "..oppppooppppo..",
-    "..obbbbooppppo..",
-    "...oooo.obbbbo..",
-    ".........oooo...",
-  ],
-  stepB: [
-    "..oppppooppppo..",
-    "..oppppoobbbbo..",
-    "..obbbbo.oooo...",
-    "...oooo.........",
-  ],
-};
-
-const LEGS_SIDE = {
-  stand: [
-    "....oppppppo....",
-    "....oppppppo....",
-    "...obbbbbbbo....",
-    "...ooooooooo....",
-  ],
-  stride: [
-    "...opppoopppo...",
-    "..opppo..opppo..",
-    ".obbbbo..obbbo..",
-    ".oooooo..ooooo..",
-  ],
-};
-
-export type Frame = "stand" | "stepA" | "stepB";
-
-function rows(dir: Dir, frame: Frame): string[] {
-  if (dir === "left" || dir === "right") {
-    const legs = frame === "stand" ? LEGS_SIDE.stand : LEGS_SIDE.stride;
-    const sprite = [...HEAD_SIDE, ...BODY_SIDE, ...legs];
-    return dir === "right"
-      ? sprite.map((row) => [...row].reverse().join(""))
-      : sprite;
-  }
-  const head = dir === "up" ? HEAD_BACK : HEAD_FRONT;
-  return [...head, ...BODY_FRONT, ...LEGS_FRONT[frame]];
-}
-
-const SIZE = 16;
-const cache = new Map<string, HTMLCanvasElement>();
-
-/** Returns a cached 16×16 canvas for a player with the given shirt hue. */
-export function playerSprite(hue: number, dir: Dir, frame: Frame) {
-  const key = `${hue}|${dir}|${frame}`;
-  let canvas = cache.get(key);
-  if (canvas) return canvas;
-
-  const colors: Record<string, string> = {
-    o: "#1c1b29",
-    h: "#5a3a22",
-    s: "#f2c79a",
-    e: "#1c1b29",
-    c: `hsl(${hue} 62% 52%)`,
-    d: `hsl(${hue} 62% 38%)`,
-    p: "#34406b",
-    b: "#2a2526",
-  };
-
-  canvas = document.createElement("canvas");
-  canvas.width = SIZE;
-  canvas.height = SIZE;
-  const ctx = canvas.getContext("2d")!;
-  rows(dir, frame).forEach((row, y) => {
-    for (let x = 0; x < SIZE; x++) {
-      const color = colors[row[x]];
-      if (!color) continue;
-      ctx.fillStyle = color;
-      ctx.fillRect(x, y, 1, 1);
-    }
-  });
-  cache.set(key, canvas);
-  return canvas;
-}
-
-/** A stable shirt hue per player name. */
-export function playerHue(name: string): number {
-  let hash = 0;
-  for (const char of name.toLowerCase()) {
-    hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  }
-  return Math.abs(hash) % 360;
-}
-
-/** For tests: every sprite row must be exactly 16 pixels wide. */
-export function spriteRowsAreValid(): boolean {
-  const dirs: Dir[] = ["up", "down", "left", "right"];
-  const frames: Frame[] = ["stand", "stepA", "stepB"];
-  return dirs.every((dir) =>
-    frames.every((frame) => {
-      const sprite = rows(dir, frame);
-      return sprite.length === SIZE && sprite.every((r) => r.length === SIZE);
-    }),
+/**
+ * Draws the character and its shadow, with the frame's top left corner at x, y.
+ * Never scaled, whatever the world's tile size. Draws nothing until the sheet
+ * has loaded.
+ */
+export function drawCharacter(
+  ctx: CanvasRenderingContext2D,
+  dir: Dir,
+  frame: Frame,
+  x: number,
+  y: number,
+) {
+  if (!sheet.complete || sheet.naturalWidth === 0) return;
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  for (const [sx, sy, width] of SHADOW) ctx.fillRect(x + sx, y + sy, width, 1);
+  ctx.drawImage(
+    sheet,
+    COLUMNS[frame] * FRAME_SIZE,
+    ROWS[dir] * FRAME_SIZE,
+    FRAME_SIZE,
+    FRAME_SIZE,
+    x,
+    y,
+    FRAME_SIZE,
+    FRAME_SIZE,
   );
 }

@@ -31,8 +31,8 @@ export default function App() {
           cell={ui.selected}
           tileSize={ui.world!.tileSize}
           tilesVersion={ui.tilesVersion}
+          selectedChanges={ui.selectedChanges}
           library={ui.library}
-          pending={ui.pending}
         />
       )}
     </>

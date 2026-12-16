@@ -31,11 +31,6 @@
   text-transform: uppercase;
 }
 
-.unsaved {
-  border-color: var(--gold);
-  color: var(--gold);
-}
-
 .close {
   margin-left: auto;
   padding: 0;
@@ -94,8 +89,35 @@
   touch-action: none;
 }
 
+.gridFrame {
+  position: relative;
+}
+
+/* Dims the border of neighboring pixels; the side being pointed at fades in. */
+.borderDim {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.borderDim span {
+  opacity: 0;
+  transition: opacity 200ms ease-in;
+  background: #000;
+}
+
+.borderDim span[data-dim="true"] {
+  opacity: 0.5;
+  transition-timing-function: ease-out;
+}
+
 .grid[data-tool="picker"] {
   cursor: copy;
+}
+
+.grid[data-tool="none"] {
+  cursor: default;
 }
 
 .grid[data-tool="fill"] {
@@ -344,39 +366,4 @@
   gap: 8px;
   border-top: 2px solid var(--line);
   padding-top: 12px;
-}
-
-/* Unsaved changes question */
-
-.confirm {
-  display: grid;
-  position: absolute;
-  place-items: center;
-  z-index: 1;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  padding: 16px;
-}
-
-.confirmBox {
-  padding: 16px;
-  max-width: 380px;
-}
-
-.confirmTitle {
-  margin: 0 0 4px;
-  font-weight: 700;
-  font-size: 14px;
-}
-
-.confirmText {
-  margin: 0 0 14px;
-  color: var(--muted);
-}
-
-.confirmActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
 }

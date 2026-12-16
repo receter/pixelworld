@@ -7,7 +7,6 @@ import {
   type WorldInfo,
 } from "../../shared/protocol.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
-import { playerHue } from "./sprites.ts";
 
 export interface Tile {
   x: number;
@@ -21,7 +20,6 @@ export interface Tile {
 export interface Walker {
   id: number;
   name: string;
-  hue: number;
   x: number;
   y: number;
   dir: Dir;
@@ -36,9 +34,8 @@ export type Status = "loggedOut" | "connecting" | "online" | "reconnecting";
 export type Mode = "play" | "edit";
 export type Cell = { x: number; y: number };
 
-/** What waits for a decision when the open tile editor has unsaved changes. */
-export type PendingAction =
-  { kind: "select"; cell: Cell } | { kind: "close" } | { kind: "play" };
+/** What a cell holds; null is an empty cell. */
+export type TileContent = Pick<Tile, "pixels" | "walkable"> | null;
 
 export interface UiState {
   status: Status;
@@ -52,12 +49,15 @@ export interface UiState {
   library: LibraryItem[];
   playerCount: number;
   tilesVersion: number;
-  pending: PendingAction | null;
+  /** Counts how often another player changed the selected cell. */
+  selectedChanges: number;
   toast: { id: number; text: string } | null;
 }
 
 const SESSION_KEY = "pixelworld.session";
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000];
+/** While painting, a cell is sent to the server at most this often. */
+const EDIT_INTERVAL_MS = 100;
 
 export const tileKey = (x: number, y: number) => `${x},${y}`;
 
@@ -86,7 +86,11 @@ export class GameClient {
   private reconnectAttempt = 0;
   private reconnectTimer: number | undefined;
   private toastTimer: number | undefined;
-  private editorDirty = false;
+  /** Cells with edits of ours that the server hasn't confirmed yet. */
+  private edits = new Map<
+    string,
+    { cell: Cell; unconfirmed: number; unsent: boolean; timer?: number }
+  >();
   private listeners = new Set<() => void>();
   private ui: UiState;
 
@@ -105,7 +109,7 @@ export class GameClient {
       library: [],
       playerCount: 0,
       tilesVersion: 0,
-      pending: null,
+      selectedChanges: 0,
       toast: null,
     };
   }
@@ -241,19 +245,17 @@ export class GameClient {
         this.disconnect();
         this.setUi({ status: "loggedOut", authError: message.message });
         return;
-      case "tile":
-        this.putTile(
-          message.tile.x,
-          message.tile.y,
-          decodePixels(message.tile.pixels),
-          message.tile.walkable,
-        );
-        this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
-        return;
+      case "tile": {
+        const { x, y, pixels, walkable } = message.tile;
+        const content = { pixels: decodePixels(pixels), walkable };
+        return this.onTileChanged({ x, y }, content, message.by);
+      }
       case "tileCleared":
-        this.tiles.delete(tileKey(message.x, message.y));
-        this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
-        return;
+        return this.onTileChanged(
+          { x: message.x, y: message.y },
+          null,
+          message.by,
+        );
       case "playerJoined":
         this.others.set(message.player.id, walkerFrom(message.player));
         this.setUi({ playerCount: this.others.size + 1 });
@@ -296,11 +298,22 @@ export class GameClient {
       SESSION_KEY,
       JSON.stringify({ token: message.token, name: message.you.name }),
     );
+    // Edits the server may have missed while the connection was down.
+    const missed =
+      this.ui.status === "reconnecting"
+        ? [...this.edits.values()].map(({ cell }) => ({
+            cell,
+            content: this.getTile(cell.x, cell.y) ?? null,
+          }))
+        : [];
+    for (const edit of this.edits.values()) window.clearTimeout(edit.timer);
+    this.edits.clear();
+
     this.reconnectAttempt = 0;
     this.tileSize = message.world.tileSize;
     this.tiles.clear();
-    for (const tile of message.tiles) {
-      this.putTile(tile.x, tile.y, decodePixels(tile.pixels), tile.walkable);
+    for (const { x, y, pixels, walkable } of message.tiles) {
+      this.putTile({ x, y }, { pixels: decodePixels(pixels), walkable });
     }
     this.others.clear();
     for (const player of message.players) {
@@ -316,6 +329,30 @@ export class GameClient {
       position: { x: message.you.x, y: message.you.y },
       playerCount: this.others.size + 1,
       tilesVersion: this.ui.tilesVersion + 1,
+    });
+    for (const { cell, content } of missed) this.editTile(cell, content);
+  }
+
+  private onTileChanged(cell: Cell, content: TileContent, by: number) {
+    const key = tileKey(cell.x, cell.y);
+    const edit = this.edits.get(key);
+    if (by === this.me?.id) {
+      // Our own edit coming back. It is on screen already, maybe with newer
+      // changes on top, so there is nothing to apply.
+      if (edit) {
+        edit.unconfirmed--;
+        this.forgetEditIfDone(key);
+      }
+      return;
+    }
+    // The server will process our edit after this one, so ours wins.
+    if (edit && (edit.unsent || edit.unconfirmed > 0)) return;
+    this.putTile(cell, content);
+    const { selected, selectedChanges, tilesVersion } = this.ui;
+    const isSelected = selected?.x === cell.x && selected.y === cell.y;
+    this.setUi({
+      tilesVersion: tilesVersion + 1,
+      selectedChanges: selectedChanges + (isSelected ? 1 : 0),
     });
   }
 
@@ -347,13 +384,13 @@ export class GameClient {
     walker.dir = message.dir;
   }
 
-  private putTile(
-    x: number,
-    y: number,
-    pixels: Uint8ClampedArray<ArrayBuffer>,
-    walkable: boolean,
-  ) {
+  private putTile({ x, y }: Cell, content: TileContent) {
     const key = tileKey(x, y);
+    if (!content) {
+      this.tiles.delete(key);
+      return;
+    }
+    const { pixels, walkable } = content;
     const existing = this.tiles.get(key);
     this.tiles.set(key, {
       x,
@@ -390,11 +427,7 @@ export class GameClient {
 
   setMode(mode: Mode) {
     if (mode === this.ui.mode) return;
-    if (mode === "play" && this.ui.selected && this.editorDirty) {
-      this.setUi({ pending: { kind: "play" } });
-      return;
-    }
-    this.setUi({ mode, selected: null, hovered: null, pending: null });
+    this.setUi({ mode, selected: null, hovered: null });
   }
 
   toggleMode() {
@@ -410,19 +443,11 @@ export class GameClient {
   select(cell: Cell) {
     const current = this.ui.selected;
     if (current?.x === cell.x && current?.y === cell.y) return;
-    if (current && this.editorDirty) {
-      this.setUi({ pending: { kind: "select", cell } });
-      return;
-    }
-    this.setUi({ selected: cell, pending: null });
+    this.setUi({ selected: cell });
   }
 
   closeEditor() {
-    if (this.editorDirty) {
-      this.setUi({ pending: { kind: "close" } });
-      return;
-    }
-    this.setUi({ selected: null, pending: null });
+    this.setUi({ selected: null });
   }
 
   /** The tile editor reports its width so the camera can keep the cell in view. */
@@ -430,44 +455,50 @@ export class GameClient {
     this.rightInset = px;
   }
 
-  setEditorDirty(dirty: boolean) {
-    this.editorDirty = dirty;
+  /**
+   * Changes a cell right away and tells the server, at most every
+   * EDIT_INTERVAL_MS per cell so that painting doesn't flood it.
+   */
+  editTile(cell: Cell, content: TileContent) {
+    this.putTile(cell, content);
+    this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
+
+    const key = tileKey(cell.x, cell.y);
+    const edit = this.edits.get(key) ?? { cell, unconfirmed: 0, unsent: false };
+    this.edits.set(key, edit);
+    edit.unsent = true;
+    if (edit.timer === undefined) this.sendEdit(key);
   }
 
-  /** Answers the "discard unsaved changes?" question. */
-  resolvePending(discard: boolean) {
-    const pending = this.ui.pending;
-    if (!pending) return;
-    if (!discard) {
-      this.setUi({ pending: null });
-      return;
+  private sendEdit(key: string) {
+    const edit = this.edits.get(key);
+    if (!edit) return;
+    edit.timer = undefined;
+    if (!edit.unsent) return this.forgetEditIfDone(key);
+
+    const { x, y } = edit.cell;
+    const tile = this.getTile(x, y);
+    this.send(
+      tile
+        ? {
+            t: "setTile",
+            x,
+            y,
+            pixels: encodePixels(tile.pixels),
+            walkable: tile.walkable,
+          }
+        : { t: "clearTile", x, y },
+    );
+    edit.unsent = false;
+    edit.unconfirmed++;
+    edit.timer = window.setTimeout(() => this.sendEdit(key), EDIT_INTERVAL_MS);
+  }
+
+  private forgetEditIfDone(key: string) {
+    const edit = this.edits.get(key);
+    if (edit?.unconfirmed === 0 && !edit.unsent && edit.timer === undefined) {
+      this.edits.delete(key);
     }
-    this.editorDirty = false;
-    if (pending.kind === "select") {
-      this.setUi({ selected: pending.cell, pending: null });
-    } else if (pending.kind === "close") {
-      this.setUi({ selected: null, pending: null });
-    } else {
-      this.setUi({
-        mode: "play",
-        selected: null,
-        hovered: null,
-        pending: null,
-      });
-    }
-  }
-
-  placeTile(
-    x: number,
-    y: number,
-    pixels: Uint8ClampedArray,
-    walkable: boolean,
-  ) {
-    this.send({ t: "setTile", x, y, pixels: encodePixels(pixels), walkable });
-  }
-
-  removeTile(x: number, y: number) {
-    this.send({ t: "clearTile", x, y });
   }
 
   saveToLibrary(name: string, pixels: Uint8ClampedArray, walkable: boolean) {
@@ -488,7 +519,6 @@ function walkerFrom(player: PlayerState): Walker {
   return {
     id: player.id,
     name: player.name,
-    hue: playerHue(player.name),
     x: player.x,
     y: player.y,
     dir: player.dir,

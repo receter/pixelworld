@@ -28,15 +28,21 @@
   box-shadow:
     0 0 0 4px #000,
     0 0 48px rgba(106, 190, 48, 0.45);
+  /* Two grass tufts made of 2px squares, the size of the sprite's pixels. */
   background:
-    radial-gradient(circle at 30% 35%, #4b9626 2px, transparent 3px),
-    radial-gradient(circle at 72% 70%, #4b9626 2px, transparent 3px),
+    linear-gradient(#4b9626 0 0) 8px 20px / 2px 2px no-repeat,
+    linear-gradient(#4b9626 0 0) 6px 22px / 6px 2px no-repeat,
+    linear-gradient(#4b9626 0 0) 54px 50px / 2px 2px no-repeat,
+    linear-gradient(#4b9626 0 0) 52px 52px / 6px 2px no-repeat,
     var(--green);
   width: 64px;
   height: 64px;
 }
 
+/* The first frame of the 24×8 character sheet, at 2×. */
 .sprite {
+  background: url("../assets/Mage-Red.png") 0 0 / 1536px 512px no-repeat;
+  image-rendering: pixelated;
   width: 64px;
   height: 64px;
 }

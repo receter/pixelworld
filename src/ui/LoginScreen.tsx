@@ -1,7 +1,6 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
 
 import type { GameClient, UiState } from "../game/GameClient.ts";
-import { playerHue, playerSprite } from "../game/sprites.ts";
 import styles from "./LoginScreen.module.css";
 import ui from "./ui.module.css";
 
@@ -23,7 +22,7 @@ export function LoginScreen({ client, ui: state }: Props) {
   return (
     <main className={styles.screen}>
       <form className={`${ui.panel} ${styles.card}`} onSubmit={submit}>
-        <OriginTile name={name.trim() || "player"} />
+        <OriginTile />
         <h1 className={styles.title}>Pixelworld</h1>
         <p className={styles.subtitle}>
           Entering <strong>{client.worldName}</strong>
@@ -84,19 +83,10 @@ export function LoginScreen({ client, ui: state }: Props) {
 }
 
 /** The green origin tile with your character standing on it. */
-function OriginTile({ name }: { name: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const ctx = ref.current!.getContext("2d")!;
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, 16, 16);
-    ctx.drawImage(playerSprite(playerHue(name), "down", "stand"), 0, 0);
-  }, [name]);
-
+function OriginTile() {
   return (
     <div className={styles.origin} aria-hidden>
-      <canvas ref={ref} width={16} height={16} className={styles.sprite} />
+      <div className={styles.sprite} />
     </div>
   );
 }

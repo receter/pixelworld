@@ -336,6 +336,7 @@ export class GameServer {
     room.broadcast({
       t: "tile",
       tile: { x, y, pixels: pixels.toString("base64"), walkable },
+      by: client.user!.id,
     });
   }
 
@@ -351,7 +352,7 @@ export class GameServer {
       return;
     }
     this.store.deleteTile(room.world.id, x, y);
-    room.broadcast({ t: "tileCleared", x, y });
+    room.broadcast({ t: "tileCleared", x, y, by: client.user!.id });
   }
 
   private librarySave(
