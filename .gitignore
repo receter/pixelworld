@@ -29,3 +29,6 @@ dist-ssr
 
 # Game database
 data
+
+# Production settings
+.env

@@ -1,0 +1,18 @@
+name: pixelworld-prod
+
+services:
+  app:
+    build: .
+    ports:
+      # Only reachable from the server itself; nginx adds HTTPS in front of it.
+      - "127.0.0.1:4001:4001"
+    environment:
+      - PORT=4001
+      - FIRST_PLAYER_PASSWORD=${FIRST_PLAYER_PASSWORD:?Set it in .env, see .env.example}
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+
+volumes:
+  # The SQLite database: worlds, tiles, library and players.
+  data:

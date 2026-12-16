@@ -3,7 +3,11 @@ import { hashPassword } from "./auth.ts";
 import type { Store } from "./db.ts";
 
 const FIRST_WORLD = { name: "world1", tileSize: 32 };
-const FIRST_PLAYER = { name: "receter", password: "12345" };
+const FIRST_PLAYER = {
+  name: "receter",
+  // The default is for development only: it is public, so production sets its own.
+  password: process.env.FIRST_PLAYER_PASSWORD || "12345",
+};
 
 /** Creates the first world, its origin tile and the first player, if missing. */
 export function seed(store: Store) {
