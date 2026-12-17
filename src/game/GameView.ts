@@ -8,9 +8,9 @@ import {
 } from "./GameClient.ts";
 import {
   drawBubble,
-  drawIndicator,
-  INDICATOR_HEIGHT,
-  INDICATOR_WIDTH,
+  drawKey,
+  KEY_HEIGHT,
+  KEY_WIDTH,
 } from "./interactionArt.ts";
 import { drawLabel } from "./pixelText.ts";
 import { drawCharacter, type Frame, FRAME_SIZE, HEAD_TOP } from "./sprites.ts";
@@ -26,6 +26,9 @@ const MAX_ZOOM = 12;
 /** Screen pixels per tile pixel by default; 3 shows about a dozen 32px tiles across a laptop screen. */
 const DEFAULT_ZOOM = 3;
 const ZOOM_KEY = "pixelworld.zoom";
+
+/** Also shown on the key that marks where interacting is possible. */
+const INTERACT_KEY = "F";
 
 const KEY_DIRS: Record<string, Dir> = {
   ArrowUp: "up",
@@ -230,7 +233,10 @@ export class GameView {
     }
     if (e.repeat) return;
     switch (e.code) {
-      case "KeyE":
+      case `Key${INTERACT_KEY}`:
+        if (this.client.getSnapshot().mode === "play") this.client.interact();
+        break;
+      case "KeyT":
         this.client.toggleMode();
         break;
       case "Escape":
@@ -240,10 +246,6 @@ export class GameView {
         } else if (!this.client.getSnapshot().selected) {
           this.client.setMode("play");
         }
-        break;
-      case "KeyF":
-        if (document.fullscreenElement) void document.exitFullscreen();
-        else void document.documentElement.requestFullscreen();
         break;
       case "Equal":
       case "NumpadAdd":
@@ -268,14 +270,10 @@ export class GameView {
     return last;
   }
 
-  // Pointer. Play mode: right-click interacts, like "use" in Minecraft.
-  // Edit mode: click selects a cell, drag pans (right/middle drag always pans).
+  // Pointer, edit mode only: click selects a cell, drag pans (right/middle drag always pans)
 
   private onPointerDown(e: PointerEvent) {
-    if (this.client.getSnapshot().mode !== "edit") {
-      if (e.button === 2) this.client.interact();
-      return;
-    }
+    if (this.client.getSnapshot().mode !== "edit") return;
     const pan = e.button === 1 || e.button === 2;
     this.canvas.setPointerCapture(e.pointerId);
     this.pointer = {
@@ -565,7 +563,7 @@ export class GameView {
     );
   }
 
-  /** Shows what the interact key would do: on the faced tile, or over the player. */
+  /** Shows the interact key where it can be used: on the faced tile, or over the player. */
   private drawInteractionIndicator(
     now: number,
     ox: number,
@@ -580,14 +578,14 @@ export class GameView {
       if (x === target.x && y === target.y) return;
     }
 
-    const x = ox + target.x * ts + Math.round((ts - INDICATOR_WIDTH) / 2);
+    const x = ox + target.x * ts + Math.round((ts - KEY_WIDTH) / 2);
     const standing = target.x === me.x && target.y === me.y;
     const headTop = Math.round((ts - FRAME_SIZE) / 2) + HEAD_TOP;
     const y = standing
-      ? headTop - INDICATOR_HEIGHT - 2
-      : Math.round((ts - INDICATOR_HEIGHT) / 2);
+      ? headTop - KEY_HEIGHT - 2
+      : Math.round((ts - KEY_HEIGHT) / 2);
     const bob = Math.floor(now / 400) % 2;
-    drawIndicator(this.scene, x, oy + target.y * ts + y - bob);
+    drawKey(this.scene, INTERACT_KEY, x, oy + target.y * ts + y - bob);
   }
 
   private drawPlayers(now: number, ox: number, oy: number, ts: number) {

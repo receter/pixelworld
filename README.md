@@ -144,15 +144,14 @@ the same for everyone else.
 ## Controls
 
 **Play mode:** arrow keys or WASD walk, tap a direction to turn in place,
-hold Shift to run. Right-click interacts, as in Minecraft: a small mouse shows
-where that is possible. Tiles you can't walk on are used by facing them, walkable
-ones by standing on them, and the one you face comes first. The text it shows is
-visible to everyone for a few seconds, or until the player who triggered it
-presses `Esc`. Mouse wheel or `+`/`-` zooms, `F` toggles fullscreen, `E` switches
-to edit mode.
+hold Shift to run. `F` interacts: a small `F` key shows where that is possible.
+Tiles you can't walk on are used by facing them, walkable ones by standing on
+them, and the one you face comes first. The text it shows is visible to everyone
+for a few seconds, or until the player who triggered it presses `Esc`. Mouse
+wheel or `+`/`-` zooms, `T` switches to edit mode.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
-mouse wheel to zoom, `E` or `Esc` to go back to play mode. Unwalkable tiles are
+mouse wheel to zoom, `T` or `Esc` to go back to play mode. Unwalkable tiles are
 tinted red.
 
 **Tile editor:** everything you paint appears in the world right away, for

@@ -15,7 +15,6 @@ const PLAY_HELP = [
   "help.run",
   "help.interact",
   "help.editMode",
-  "help.fullscreen",
 ] as const;
 
 const EDIT_HELP = [

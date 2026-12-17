@@ -8,7 +8,7 @@ const PAPER = "#f4f1e4";
 const COLORS: Record<string, string> = {
   "#": INK,
   o: PAPER,
-  g: "#f6c445",
+  s: "#b5ad94",
 };
 
 const MAX_TEXT_WIDTH = 120;
@@ -18,22 +18,22 @@ const PADDING = 4;
 /** The bottom edge of the bubble opens into a tail. */
 const TAIL = ["#ooooo#", ".#ooo#.", "..#o#..", "...#..."];
 
-/** A mouse with its right button lit, because that is the key to press. */
-const MOUSE = [
-  "..#####..",
-  ".#oo#gg#.",
-  "#ooo#ggg#",
-  "#ooo#ggg#",
-  "#ooo#ggg#",
-  "#########",
+/** A keyboard key seen slightly from the front, with room for one letter. */
+const KEYCAP = [
+  ".#######.",
   "#ooooooo#",
   "#ooooooo#",
   "#ooooooo#",
-  ".#ooooo#.",
-  "..#####..",
+  "#ooooooo#",
+  "#ooooooo#",
+  "#ooooooo#",
+  "#ooooooo#",
+  "#sssssss#",
+  "#sssssss#",
+  ".#######.",
 ];
-export const INDICATOR_WIDTH = MOUSE[0].length;
-export const INDICATOR_HEIGHT = MOUSE.length;
+export const KEY_WIDTH = KEYCAP[0].length;
+export const KEY_HEIGHT = KEYCAP.length;
 
 function drawArt(
   ctx: CanvasRenderingContext2D,
@@ -50,13 +50,21 @@ function drawArt(
   );
 }
 
-/** Draws the indicator with its top left corner at x, y. */
-export function drawIndicator(
+/** Draws a key with its letter, the top left corner at x, y. */
+export function drawKey(
   ctx: CanvasRenderingContext2D,
+  letter: string,
   x: number,
   y: number,
 ) {
-  drawArt(ctx, MOUSE, x, y);
+  drawArt(ctx, KEYCAP, x, y);
+  ctx.fillStyle = INK;
+  drawText(
+    ctx,
+    letter,
+    x + Math.floor((KEY_WIDTH - textWidth(letter)) / 2),
+    y + 2,
+  );
 }
 
 const bubbles = new WeakMap<WorldText, HTMLCanvasElement>();
