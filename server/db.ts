@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
   name          TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT    NOT NULL,
   created_at    INTEGER NOT NULL,
-  google_id     TEXT
+  google_id     TEXT,
+  blocked_at    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -62,6 +63,11 @@ CREATE TABLE IF NOT EXISTS positions (
 );
 `;
 
+const ROOT = path.resolve(import.meta.dirname, "..");
+export const DB_FILE =
+  process.env.DB_FILE ?? path.join(ROOT, "data", "pixelworld.db");
+
+const USER_COLUMNS = "id, name, password_hash, google_id, blocked_at";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface UserRow {
@@ -70,6 +76,8 @@ export interface UserRow {
   /** Empty for players who signed up with Google, so no password matches. */
   password_hash: string;
   google_id: string | null;
+  /** Null unless the player is blocked. */
+  blocked_at: number | null;
 }
 
 export interface WorldRow {
@@ -115,10 +123,14 @@ export class Store {
       fs.mkdirSync(path.dirname(file), { recursive: true });
     }
     this.db = new DatabaseSync(file);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    // The timeout is for the commands that write while the server is running.
+    this.db.exec(
+      "PRAGMA busy_timeout = 2000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;",
+    );
     this.db.exec(SCHEMA);
     this.addMissingColumn("tiles", "interaction", "TEXT");
     this.addMissingColumn("users", "google_id", "TEXT");
+    this.addMissingColumn("users", "blocked_at", "INTEGER");
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS users_google_id ON users (google_id)",
     );
@@ -142,17 +154,13 @@ export class Store {
 
   findUserByName(name: string): UserRow | undefined {
     return this.db
-      .prepare(
-        "SELECT id, name, password_hash, google_id FROM users WHERE name = ?",
-      )
+      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE name = ?`)
       .get(name) as UserRow | undefined;
   }
 
   findUserByGoogleId(googleId: string): UserRow | undefined {
     return this.db
-      .prepare(
-        "SELECT id, name, password_hash, google_id FROM users WHERE google_id = ?",
-      )
+      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE google_id = ?`)
       .get(googleId) as UserRow | undefined;
   }
 
@@ -189,6 +197,27 @@ export class Store {
       .run(passwordHash, userId);
   }
 
+  /** Whether the player still exists and isn't blocked. */
+  isActiveUser(userId: number): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM users WHERE id = ? AND blocked_at IS NULL")
+        .get(userId) !== undefined
+    );
+  }
+
+  setBlocked(userId: number, blocked: boolean) {
+    this.db
+      .prepare("UPDATE users SET blocked_at = ? WHERE id = ?")
+      .run(blocked ? Date.now() : null, userId);
+    this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+  }
+
+  /** Sessions and positions go too; tiles stay, without a link to the player. */
+  deleteUser(userId: number) {
+    this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  }
+
   createSession(token: string, userId: number) {
     this.db
       .prepare(
@@ -200,9 +229,8 @@ export class Store {
   findSessionUser(token: string): UserRow | undefined {
     return this.db
       .prepare(
-        `SELECT u.id, u.name, u.password_hash, u.google_id FROM sessions s
-         JOIN users u ON u.id = s.user_id
-         WHERE s.token = ? AND s.created_at > ?`,
+        `SELECT ${USER_COLUMNS} FROM users WHERE id =
+           (SELECT user_id FROM sessions WHERE token = ? AND created_at > ?)`,
       )
       .get(token, Date.now() - SESSION_TTL_MS) as UserRow | undefined;
   }

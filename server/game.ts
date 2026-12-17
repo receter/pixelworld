@@ -4,6 +4,7 @@ import { interactionTarget } from "../shared/interaction.ts";
 import {
   type ClientMessage,
   type Dir,
+  type ErrorCode,
   type Interaction,
   isDir,
   isOrigin,
@@ -149,14 +150,14 @@ export class GameServer {
       try {
         message = JSON.parse(data.toString()) as ClientMessage;
       } catch {
-        send(client, { t: "error", message: "Malformed message" });
+        send(client, { t: "error", error: "malformed" });
         return;
       }
       try {
         this.handleMessage(client, message);
       } catch (error) {
         console.error("[game] failed to handle message", message.t, error);
-        send(client, { t: "error", message: "Server error" });
+        send(client, { t: "error", error: "serverError" });
       }
     });
 
@@ -174,7 +175,12 @@ export class GameServer {
       else if (message.t === "resume") this.resume(client, message);
       else if (message.t === "google") this.googleLogin(client, message);
       else if (message.t === "signup") this.signup(client, message);
-      else send(client, { t: "authError", message: "Please log in first" });
+      else send(client, { t: "authError", error: "loginRequired" });
+      return;
+    }
+
+    if (!this.store.isActiveUser(client.user.id)) {
+      this.removePlayer(client);
       return;
     }
 
@@ -205,7 +211,7 @@ export class GameServer {
       case "resume":
       case "google":
       case "signup":
-        send(client, { t: "error", message: "Already logged in" });
+        send(client, { t: "error", error: "alreadyLoggedIn" });
         return;
     }
   }
@@ -223,7 +229,7 @@ export class GameServer {
 
     if (!user || !verifyPassword(password, user.password_hash)) {
       client.failedLogins++;
-      send(client, { t: "authError", message: "Wrong name or password" });
+      send(client, { t: "authError", error: "wrongLogin" });
       if (client.failedLogins >= MAX_FAILED_LOGINS) {
         client.ws.close(4003, "Too many failed logins");
       }
@@ -252,7 +258,7 @@ export class GameServer {
     } else if (!this.signupCode) {
       send(client, {
         t: "authError",
-        message: "New players can't sign up at the moment",
+        error: "signupClosed",
       });
     } else {
       send(client, {
@@ -269,25 +275,25 @@ export class GameServer {
     const googleId = this.requireGoogleId(client);
     if (!googleId) return;
     const ticket = client.googleTicket!;
-    const fail = (text: string) =>
-      send(client, { t: "signupError", message: text });
+    const fail = (error: ErrorCode) =>
+      send(client, { t: "signupError", error });
 
     let user = this.store.findUserByGoogleId(googleId);
     if (!user) {
       const name = typeof message.name === "string" ? message.name.trim() : "";
       const code = typeof message.code === "string" ? message.code.trim() : "";
       if (!this.signupCode) {
-        return fail("New players can't sign up at the moment");
+        return fail("signupClosed");
       }
       if (this.signupCode !== "open" && !isSameSecret(code, this.signupCode)) {
         this.google.countWrongCode(ticket);
-        return fail("This invite code is wrong");
+        return fail("wrongInviteCode");
       }
       if (!PLAYER_NAME_PATTERN.test(name)) {
-        return fail("Use 3 to 16 letters, digits, _ or - for your name");
+        return fail("invalidName");
       }
       if (this.store.findUserByName(name)) {
-        return fail("This name is already taken");
+        return fail("nameTaken");
       }
       this.store.createGoogleUser(name, googleId);
       user = this.store.findUserByGoogleId(googleId)!;
@@ -302,25 +308,25 @@ export class GameServer {
     if (!googleId) {
       send(client, {
         t: "authError",
-        message: "Your Google sign-in expired, please try again",
+        error: "googleExpired",
       });
     }
     return googleId;
   }
 
   private connectGoogle(client: Client) {
-    const fail = (text: string) => send(client, { t: "error", message: text });
+    const fail = (error: ErrorCode) => send(client, { t: "error", error });
     const googleId = this.google.googleIdFor(client.googleTicket);
     if (!googleId) {
-      return fail("Your Google sign-in expired, please try again");
+      return fail("googleExpired");
     }
     this.google.useUp(client.googleTicket!);
     const owner = this.store.findUserByGoogleId(googleId);
     if (owner && owner.id !== client.user!.id) {
-      return fail("This Google account already belongs to another player");
+      return fail("googleTaken");
     }
     if (!owner && !this.store.connectGoogle(client.user!.id, googleId)) {
-      return fail("You already have a different Google account connected");
+      return fail("googleAlreadyConnected");
     }
     send(client, { t: "googleConnected" });
   }
@@ -334,7 +340,7 @@ export class GameServer {
     if (!user) {
       send(client, {
         t: "authError",
-        message: "Your session expired, please log in again",
+        error: "sessionExpired",
       });
       return;
     }
@@ -347,12 +353,17 @@ export class GameServer {
     token: string,
     worldName: unknown,
   ) {
+    if (user.blocked_at !== null) {
+      this.store.deleteSession(token);
+      send(client, { t: "authError", error: "playerBlocked" });
+      return;
+    }
     const world =
       typeof worldName === "string"
         ? this.store.findWorld(worldName)
         : undefined;
     if (!world) {
-      send(client, { t: "authError", message: `Unknown world "${worldName}"` });
+      send(client, { t: "authError", error: "unknownWorld" });
       return;
     }
 
@@ -367,7 +378,7 @@ export class GameServer {
       if (other.user?.id === user.id) {
         send(other, {
           t: "kicked",
-          message: "You logged in from another window",
+          error: "otherWindow",
         });
         this.leave(other);
         other.ws.close(4002, "Replaced by a newer connection");
@@ -402,6 +413,22 @@ export class GameServer {
     room.clients.add(client);
     room.broadcast({ t: "playerJoined", player }, client);
     console.log(`[game] ${user.name} joined ${world.name}`);
+  }
+
+  /** Disconnects players who were blocked or deleted while playing. */
+  removeInactivePlayers() {
+    for (const room of this.rooms.values()) {
+      for (const client of room.clients) {
+        if (!this.store.isActiveUser(client.user!.id))
+          this.removePlayer(client);
+      }
+    }
+  }
+
+  private removePlayer(client: Client) {
+    send(client, { t: "kicked", error: "playerBlocked" });
+    this.leave(client);
+    client.ws.close(4004, "Player blocked or deleted");
   }
 
   private leave(client: Client) {
@@ -492,7 +519,7 @@ export class GameServer {
     const pixels = this.decodePixels(room, message.pixels);
     const interaction = parseInteraction(message.interaction);
     if (!isCoord(x) || !isCoord(y) || !pixels || interaction === undefined) {
-      send(client, { t: "error", message: "Invalid tile" });
+      send(client, { t: "error", error: "invalidTile" });
       return;
     }
     // The origin is the spawn point, so it must stay walkable.
@@ -519,8 +546,7 @@ export class GameServer {
     if (isOrigin(x, y)) {
       send(client, {
         t: "error",
-        message:
-          "The origin tile is where players spawn, so it can't be removed",
+        error: "originFixed",
       });
       return;
     }
@@ -536,7 +562,7 @@ export class GameServer {
     const name = typeof message.name === "string" ? message.name.trim() : "";
     const pixels = this.decodePixels(room, message.pixels);
     if (!name || name.length > MAX_LIBRARY_NAME || !pixels) {
-      send(client, { t: "error", message: "Invalid library tile" });
+      send(client, { t: "error", error: "invalidLibraryTile" });
       return;
     }
     const item = this.store.addLibraryItem(

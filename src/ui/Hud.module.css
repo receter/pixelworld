@@ -66,6 +66,12 @@
   box-shadow: var(--hard-shadow);
 }
 
+.legal {
+  position: fixed;
+  top: 60px;
+  right: 16px;
+}
+
 .help {
   display: flex;
   position: fixed;

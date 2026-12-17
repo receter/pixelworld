@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
+import { useIntl } from "react-intl";
 
 import type { GameClient } from "../game/GameClient.ts";
 import { GameView } from "../game/GameView.ts";
 
 export function GameCanvas({ client }: { client: GameClient }) {
+  const intl = useIntl();
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -14,7 +16,7 @@ export function GameCanvas({ client }: { client: GameClient }) {
   return (
     <canvas
       ref={ref}
-      aria-label="Game world"
+      aria-label={intl.formatMessage({ id: "hud.world" })}
       style={{
         position: "fixed",
         inset: 0,

@@ -1,4 +1,7 @@
+import { FormattedMessage, useIntl } from "react-intl";
+
 import type { GameClient, UiState } from "../game/GameClient.ts";
+import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./Hud.module.css";
 import ui from "./ui.module.css";
 
@@ -7,16 +10,28 @@ interface Props {
   ui: UiState;
 }
 
+const PLAY_HELP = [
+  "help.walk",
+  "help.run",
+  "help.interact",
+  "help.editMode",
+  "help.fullscreen",
+] as const;
+
+const EDIT_HELP = [
+  "help.paint",
+  "help.pan",
+  "help.zoom",
+  "help.backToPlay",
+] as const;
+
 function toggleFullscreen() {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen();
 }
 
-const Key = ({ children }: { children: string }) => (
-  <kbd className={ui.kbd}>{children}</kbd>
-);
-
 export function Hud({ client, ui: state }: Props) {
+  const intl = useIntl();
   const edit = state.mode === "edit";
 
   return (
@@ -30,95 +45,83 @@ export function Hud({ client, ui: state }: Props) {
           {state.world?.name} · ({state.position.x}, {state.position.y})
         </div>
         <div className={styles.meta}>
-          {state.playerCount} {state.playerCount === 1 ? "player" : "players"}{" "}
-          online
+          <FormattedMessage
+            id="hud.players"
+            values={{ count: state.playerCount }}
+          />
         </div>
       </div>
 
-      <div className={styles.modes} role="group" aria-label="Mode">
+      <div
+        className={styles.modes}
+        role="group"
+        aria-label={intl.formatMessage({ id: "hud.mode" })}
+      >
         <button
           className={`${ui.button} ${styles.mode}`}
           aria-pressed={!edit}
           onClick={() => client.setMode("play")}
         >
-          Play
+          <FormattedMessage id="hud.play" />
         </button>
         <button
           className={`${ui.button} ${styles.mode}`}
           aria-pressed={edit}
           onClick={() => client.setMode("edit")}
         >
-          Edit
+          <FormattedMessage id="hud.edit" />
         </button>
       </div>
 
       <div className={styles.actions}>
         <button className={ui.button} onClick={toggleFullscreen}>
-          Fullscreen
+          <FormattedMessage id="hud.fullscreen" />
         </button>
         {!state.hasGoogle && (
           <button
             className={ui.button}
             onClick={() => location.assign(client.googleUrl(true))}
           >
-            Connect Google
+            <FormattedMessage id="hud.connectGoogle" />
           </button>
         )}
         <button className={ui.button} onClick={() => client.logout()}>
-          Log out
+          <FormattedMessage id="hud.logout" />
         </button>
       </div>
+      {/* The tile editor covers this corner. */}
+      {!state.selected && <FooterLinks className={styles.legal} />}
 
       <div className={`${ui.panel} ${styles.help}`}>
-        {edit ? (
-          <>
-            <span>
-              <strong>Click</strong> a cell to paint it
-            </span>
-            <span>
-              <strong>Drag</strong> or <Key>WASD</Key> to pan
-            </span>
-            <span>
-              <strong>Wheel</strong> to zoom
-            </span>
-            <span>
-              <Key>E</Key> back to play
-            </span>
-            {state.hovered && (
-              <span className={styles.cell}>
-                cell ({state.hovered.x}, {state.hovered.y})
-              </span>
-            )}
-          </>
-        ) : (
-          <>
-            <span>
-              <Key>WASD</Key> / arrows to walk
-            </span>
-            <span>
-              <Key>Shift</Key> to run
-            </span>
-            <span>
-              <strong>Right-click</strong> to interact
-            </span>
-            <span>
-              <Key>E</Key> edit mode
-            </span>
-            <span>
-              <Key>F</Key> fullscreen
-            </span>
-          </>
+        {(edit ? EDIT_HELP : PLAY_HELP).map((id) => (
+          <span key={id}>
+            <FormattedMessage id={id} />
+          </span>
+        ))}
+        {edit && state.hovered && (
+          <span className={styles.cell}>
+            <FormattedMessage
+              id="help.cell"
+              values={{
+                x: String(state.hovered.x),
+                y: String(state.hovered.y),
+              }}
+            />
+          </span>
         )}
       </div>
 
       {state.status === "reconnecting" && (
         <div className={styles.banner} role="status">
-          Connection lost, reconnecting…
+          <FormattedMessage id="hud.reconnecting" />
         </div>
       )}
       {state.toast && (
         <div key={state.toast.id} className={styles.toast} role="alert">
-          {state.toast.text}
+          <FormattedMessage
+            id={`notice.${state.toast.notice}`}
+            values={{ world: client.worldName }}
+          />
         </div>
       )}
     </>

@@ -1,7 +1,10 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, use, useState } from "react";
+import { FormattedMessage } from "react-intl";
 
 import { PLAYER_NAME_PATTERN } from "../../shared/protocol.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
+import { LanguageContext, LEGAL_PAGES } from "../i18n/language.ts";
+import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./LoginScreen.module.css";
 import { OriginTile } from "./LoginScreen.tsx";
 import ui from "./ui.module.css";
@@ -14,6 +17,7 @@ interface Props {
 
 /** Someone new signed in with Google and chooses the name others will see. */
 export function SignupScreen({ client, ui: state, signup }: Props) {
+  const pages = LEGAL_PAGES[use(LanguageContext).language];
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const busy = state.status === "connecting";
@@ -29,11 +33,17 @@ export function SignupScreen({ client, ui: state, signup }: Props) {
     <main className={styles.screen}>
       <form className={`${ui.panel} ${styles.card}`} onSubmit={submit}>
         <OriginTile />
-        <h1 className={styles.title}>Welcome</h1>
-        <p className={styles.subtitle}>Choose your player name</p>
+        <h1 className={styles.title}>
+          <FormattedMessage id="signup.title" />
+        </h1>
+        <p className={styles.subtitle}>
+          <FormattedMessage id="signup.subtitle" />
+        </p>
 
         <label className={styles.field}>
-          <span>Name</span>
+          <span>
+            <FormattedMessage id="login.name" />
+          </span>
           <input
             className={ui.input}
             value={name}
@@ -45,12 +55,14 @@ export function SignupScreen({ client, ui: state, signup }: Props) {
           />
         </label>
         <p className={styles.hint}>
-          3 to 16 letters, digits, _ or -. You can't change it later.
+          <FormattedMessage id="signup.nameRules" />
         </p>
 
         {signup.needsCode && (
           <label className={styles.field}>
-            <span>Invite code</span>
+            <span>
+              <FormattedMessage id="signup.code" />
+            </span>
             <input
               className={ui.input}
               value={code}
@@ -63,16 +75,37 @@ export function SignupScreen({ client, ui: state, signup }: Props) {
 
         {signup.error && (
           <p className={styles.error} role="alert">
-            {signup.error}
+            <FormattedMessage
+              id={`notice.${signup.error}`}
+              values={{ world: client.worldName }}
+            />
           </p>
         )}
+
+        <p className={styles.hint}>
+          <FormattedMessage
+            id="signup.accept"
+            values={{
+              terms: (text) => (
+                <a href={pages.terms} target="_blank">
+                  {text}
+                </a>
+              ),
+              privacy: (text) => (
+                <a href={pages.privacy} target="_blank">
+                  {text}
+                </a>
+              ),
+            }}
+          />
+        </p>
 
         <button
           type="submit"
           className={`${ui.button} ${ui.primary} ${styles.wide}`}
           disabled={busy || !complete}
         >
-          {busy ? "Connecting…" : "Enter world"}
+          <FormattedMessage id={busy ? "login.connecting" : "login.submit"} />
         </button>
         <button
           type="button"
@@ -80,12 +113,9 @@ export function SignupScreen({ client, ui: state, signup }: Props) {
           disabled={busy}
           onClick={() => client.cancelSignup()}
         >
-          Cancel
+          <FormattedMessage id="signup.cancel" />
         </button>
-        <p className={styles.hint}>
-          Already have a player? Cancel, log in with your password, then press
-          Connect Google in the game.
-        </p>
+        <FooterLinks />
       </form>
     </main>
   );

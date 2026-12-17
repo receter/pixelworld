@@ -105,11 +105,33 @@ export type ClientMessage =
   | { t: "librarySave"; name: string; pixels: string; walkable: boolean }
   | { t: "libraryDelete"; id: number };
 
+/** Why the server refused something. The client has a text for each language. */
+export type ErrorCode =
+  | "malformed"
+  | "serverError"
+  | "loginRequired"
+  | "alreadyLoggedIn"
+  | "wrongLogin"
+  | "sessionExpired"
+  | "unknownWorld"
+  | "otherWindow"
+  | "playerBlocked"
+  | "signupClosed"
+  | "wrongInviteCode"
+  | "invalidName"
+  | "nameTaken"
+  | "googleExpired"
+  | "googleTaken"
+  | "googleAlreadyConnected"
+  | "invalidTile"
+  | "originFixed"
+  | "invalidLibraryTile";
+
 export type ServerMessage =
-  | { t: "authError"; message: string }
+  | { t: "authError"; error: ErrorCode }
   /** The Google account has no player yet. */
   | { t: "chooseName"; needsCode: boolean }
-  | { t: "signupError"; message: string }
+  | { t: "signupError"; error: ErrorCode }
   | { t: "googleConnected" }
   | {
       t: "welcome";
@@ -135,5 +157,5 @@ export type ServerMessage =
   | { t: "textHidden"; id: number }
   | { t: "libraryAdded"; item: LibraryItem }
   | { t: "libraryDeleted"; id: number }
-  | { t: "error"; message: string }
-  | { t: "kicked"; message: string };
+  | { t: "error"; error: ErrorCode }
+  | { t: "kicked"; error: ErrorCode };

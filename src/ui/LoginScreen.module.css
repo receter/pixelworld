@@ -89,6 +89,10 @@
   font-size: 11px;
 }
 
+.hint a {
+  color: var(--ink);
+}
+
 .or {
   margin: 0;
   color: var(--muted);

@@ -77,6 +77,9 @@ unencrypted. Create `/etc/nginx/sites-available/pixelworld`:
 server {
     server_name pixelworld.example.com;
 
+    gzip on;
+    gzip_types text/css text/javascript application/json image/svg+xml;
+
     location / {
         proxy_pass http://127.0.0.1:4001;
         proxy_http_version 1.1;
@@ -103,6 +106,16 @@ git pull && docker compose up -d --build
 
 ```sh
 docker compose exec app npm run add-user -- <name> <password>
+```
+
+**Block or delete a player.** Both work while the game is running and log the
+player out within 30 seconds. Their tiles stay. A deleted player can sign up
+again, a blocked one can't:
+
+```sh
+docker compose exec app npm run block-player -- <name>
+docker compose exec app npm run unblock-player -- <name>
+docker compose exec app npm run delete-player -- <name>
 ```
 
 **Back up** the database into `./backup`:
@@ -163,6 +176,7 @@ server/
   google.ts          sign-in with Google (OpenID Connect)
   auth.ts            scrypt password hashes, session tokens
   add-user.ts        CLI for creating players
+  manage-player.ts   CLI for blocking and deleting players
 src/
   game/GameClient.ts WebSocket connection, world state, UI store
   game/GameView.ts   canvas loop: input, movement, camera, rendering
@@ -170,6 +184,8 @@ src/
   game/pixelText.ts  pixel font for text inside the world
   game/interactionArt.ts  speech bubble and interaction indicator
   ui/                React login screen, HUD and tile editor
+  i18n/              German and English texts
+public/              privacy policy and terms of use in both languages
 ```
 
 The server decides what is valid: it checks that each step goes to a

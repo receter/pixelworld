@@ -10,6 +10,9 @@
     "build": "tsc -b && vite build",
     "start": "node --env-file-if-exists=.env server/index.ts",
     "add-user": "node server/add-user.ts",
+    "block-player": "node server/manage-player.ts block",
+    "unblock-player": "node server/manage-player.ts unblock",
+    "delete-player": "node server/manage-player.ts delete",
     "lint": "eslint .",
     "preview": "vite preview",
     "prepare": "husky",
@@ -20,6 +23,8 @@
     "openid-client": "^6.9.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "react-intl": "^12.2.3",
+    "sirv": "^3.0.2",
     "ws": "^8.23.2"
   },
   "devDependencies": {

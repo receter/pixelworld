@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FormattedMessage, useIntl } from "react-intl";
 
 import {
   type Interaction,
@@ -70,10 +71,10 @@ const UNDO_LIMIT = 100;
 
 type Tool = "pencil" | "fill" | "picker";
 
-const TOOLS: { id: Tool; label: string; key: string }[] = [
-  { id: "pencil", label: "Pencil", key: "B" },
-  { id: "fill", label: "Fill", key: "G" },
-  { id: "picker", label: "Picker", key: "I" },
+const TOOLS: { id: Tool; key: string }[] = [
+  { id: "pencil", key: "B" },
+  { id: "fill", key: "G" },
+  { id: "picker", key: "I" },
 ];
 
 // Every edit goes straight into the world, so undo steps are whole cells.
@@ -184,6 +185,7 @@ export function TileEditor({
   const [newTileWalkable, setNewTileWalkable] = useState(true);
   const walkable = origin || (tile?.walkable ?? newTileWalkable);
   const interaction = tile?.interaction ?? null;
+  const { formatMessage: t } = useIntl();
   const [history, setHistory] = useState(NO_HISTORY);
   const [tool, setTool] = useState<Tool>("pencil");
   const [color, setColor] = useState(() => readJson(COLOR_KEY, "#6abe30"));
@@ -473,25 +475,34 @@ export function TileEditor({
 
   // Layout
 
+  const coordinates = { x: String(cell.x), y: String(cell.y) };
   const gridPx = (tileSize + 2) * cellSize;
 
   return (
     <aside
       ref={panelRef}
       className={`${ui.panel} ${styles.panel}`}
-      aria-label={`Tile editor for cell ${cell.x}, ${cell.y}`}
+      aria-label={t({ id: "editor.label" }, coordinates)}
     >
       <header className={styles.header}>
         <h2 className={styles.title}>
-          Tile ({cell.x}, {cell.y})
+          <FormattedMessage id="editor.title" values={coordinates} />
         </h2>
-        {origin && <span className={styles.badge}>origin</span>}
-        {!tile && <span className={styles.badge}>empty</span>}
+        {origin && (
+          <span className={styles.badge}>
+            <FormattedMessage id="editor.origin" />
+          </span>
+        )}
+        {!tile && (
+          <span className={styles.badge}>
+            <FormattedMessage id="editor.empty" />
+          </span>
+        )}
         <button
           className={`${ui.button} ${styles.close}`}
           onClick={() => client.closeEditor()}
-          aria-label="Close editor"
-          title="Close (Esc)"
+          aria-label={t({ id: "editor.closeEditor" })}
+          title={t({ id: "editor.closeHint" })}
         >
           ×
         </button>
@@ -500,15 +511,15 @@ export function TileEditor({
       <div className={styles.body}>
         <div className={styles.canvasColumn} style={{ width: gridPx }}>
           <div className={styles.toolbar}>
-            {TOOLS.map((t) => (
+            {TOOLS.map(({ id, key }) => (
               <button
-                key={t.id}
+                key={id}
                 className={`${ui.button} ${styles.tool}`}
-                aria-pressed={tool === t.id}
-                onClick={() => setTool(t.id)}
-                title={`${t.label} (${t.key})`}
+                aria-pressed={tool === id}
+                onClick={() => setTool(id)}
+                title={`${t({ id: `editor.${id}` })} (${key})`}
               >
-                {t.label}
+                <FormattedMessage id={`editor.${id}`} />
               </button>
             ))}
             <span className={styles.spacer} />
@@ -516,17 +527,17 @@ export function TileEditor({
               className={`${ui.button} ${styles.tool}`}
               onClick={undo}
               disabled={!history.past.length}
-              title="Undo (Ctrl+Z)"
+              title={t({ id: "editor.undoHint" })}
             >
-              Undo
+              <FormattedMessage id="editor.undo" />
             </button>
             <button
               className={`${ui.button} ${styles.tool}`}
               onClick={redo}
               disabled={!history.future.length}
-              title="Redo (Ctrl+Shift+Z)"
+              title={t({ id: "editor.redoHint" })}
             >
-              Redo
+              <FormattedMessage id="editor.redo" />
             </button>
           </div>
           <div className={styles.gridFrame}>
@@ -561,25 +572,27 @@ export function TileEditor({
             </div>
           </div>
           <p className={styles.hint}>
-            Right-click or Alt+click picks a color, also from the border
+            <FormattedMessage id="editor.pickHint" />
           </p>
         </div>
 
         <div className={styles.side}>
           <section className={styles.section}>
-            <h3 className={styles.heading}>Color</h3>
+            <h3 className={styles.heading}>
+              <FormattedMessage id="editor.color" />
+            </h3>
             <div className={styles.current}>
               <label
                 className={styles.currentSwatch}
                 style={{ background: color }}
-                title="Pick any color"
+                title={t({ id: "editor.anyColor" })}
               >
                 <input
                   type="color"
                   value={color}
                   onChange={(e) => chooseColor(e.target.value)}
                   className={styles.colorInput}
-                  aria-label="Custom color"
+                  aria-label={t({ id: "editor.customColor" })}
                 />
               </label>
               <code>{color}</code>
@@ -596,7 +609,9 @@ export function TileEditor({
             </div>
             {recent.length > 0 && (
               <>
-                <h4 className={styles.subheading}>Recent</h4>
+                <h4 className={styles.subheading}>
+                  <FormattedMessage id="editor.recent" />
+                </h4>
                 <div className={styles.palette}>
                   {recent.map((c) => (
                     <Swatch
@@ -620,15 +635,21 @@ export function TileEditor({
                 onChange={(e) => changeWalkable(e.target.checked)}
               />
               <span>
-                <strong>Walkable</strong>
+                <strong>
+                  <FormattedMessage id="editor.walkable" />
+                </strong>
                 <small>
-                  {origin
-                    ? "The origin is the spawn point, so it stays walkable."
-                    : !tile
-                      ? "Applies once you paint this empty cell."
-                      : walkable
-                        ? "Players can walk onto this tile."
-                        : "Players can't enter this tile."}
+                  <FormattedMessage
+                    id={
+                      origin
+                        ? "editor.walkableOrigin"
+                        : !tile
+                          ? "editor.walkableEmpty"
+                          : walkable
+                            ? "editor.walkableOn"
+                            : "editor.walkableOff"
+                    }
+                  />
                 </small>
               </span>
             </label>
@@ -647,13 +668,19 @@ export function TileEditor({
                 }
               />
               <span>
-                <strong>Interactable</strong>
+                <strong>
+                  <FormattedMessage id="editor.interactable" />
+                </strong>
                 <small>
-                  {!tile
-                    ? "Paint this empty cell first."
-                    : walkable
-                      ? "Players use it by standing on it."
-                      : "Players use it by facing it."}
+                  <FormattedMessage
+                    id={
+                      !tile
+                        ? "editor.interactableEmpty"
+                        : walkable
+                          ? "editor.interactableStanding"
+                          : "editor.interactableFacing"
+                    }
+                  />
                 </small>
               </span>
             </label>
@@ -662,8 +689,8 @@ export function TileEditor({
                 className={`${ui.input} ${styles.interactionText}`}
                 rows={3}
                 maxLength={MAX_INTERACTION_TEXT}
-                placeholder="What does it say?"
-                aria-label="Text shown when a player interacts"
+                placeholder={t({ id: "editor.textPlaceholder" })}
+                aria-label={t({ id: "editor.textLabel" })}
                 value={interaction.text}
                 onFocus={() => (typing.current = false)}
                 onChange={(e) => {
@@ -679,12 +706,14 @@ export function TileEditor({
           </section>
 
           <section className={styles.section}>
-            <h3 className={styles.heading}>In the world</h3>
+            <h3 className={styles.heading}>
+              <FormattedMessage id="editor.preview" />
+            </h3>
             <canvas
               ref={previewRef}
               className={styles.preview}
               style={{ width: tileSize * 6, height: tileSize * 6 }}
-              aria-label="Preview of this tile next to its neighbors"
+              aria-label={t({ id: "editor.previewLabel" })}
             />
           </section>
         </div>
@@ -692,11 +721,12 @@ export function TileEditor({
 
       <section className={styles.library}>
         <h3 className={styles.heading}>
-          Tile library <span className={styles.count}>{library.length}</span>
+          <FormattedMessage id="editor.library" />{" "}
+          <span className={styles.count}>{library.length}</span>
         </h3>
         {library.length === 0 ? (
           <p className={styles.empty}>
-            No saved tiles yet. Save this one to reuse it on other cells.
+            <FormattedMessage id="editor.libraryEmpty" />
           </p>
         ) : (
           <ul className={styles.libraryGrid}>
@@ -714,14 +744,14 @@ export function TileEditor({
         <form className={styles.saveRow} onSubmit={saveToLibrary}>
           <input
             className={`${ui.input} ${styles.saveInput}`}
-            placeholder="Name, e.g. grass"
+            placeholder={t({ id: "editor.libraryNamePlaceholder" })}
             maxLength={MAX_LIBRARY_NAME}
             value={libraryName}
             onChange={(e) => setLibraryName(e.target.value)}
-            aria-label="Library tile name"
+            aria-label={t({ id: "editor.libraryNameLabel" })}
           />
           <button className={ui.button} disabled={!libraryName.trim()}>
-            Save to library
+            <FormattedMessage id="editor.librarySave" />
           </button>
         </form>
       </section>
@@ -731,17 +761,17 @@ export function TileEditor({
           className={`${ui.button} ${ui.danger}`}
           onClick={remove}
           disabled={origin || !tile}
-          title={
-            origin
-              ? "The origin can't be removed"
-              : "Make this cell empty again"
-          }
+          title={t({
+            id: origin ? "editor.removeOrigin" : "editor.removeHint",
+          })}
         >
-          {confirmRemove ? "Really remove?" : "Remove tile"}
+          <FormattedMessage
+            id={confirmRemove ? "editor.removeConfirm" : "editor.remove"}
+          />
         </button>
         <span className={styles.spacer} />
         <button className={ui.button} onClick={() => client.closeEditor()}>
-          Close
+          <FormattedMessage id="editor.close" />
         </button>
       </footer>
     </aside>
@@ -781,6 +811,13 @@ function LibraryEntry({
   onDelete: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const { formatMessage: t } = useIntl();
+  const { name } = item;
+  const hint = [
+    t({ id: "library.use" }, { name }),
+    item.createdBy && t({ id: "library.by" }, { name: item.createdBy }),
+    !item.walkable && t({ id: "library.notWalkable" }),
+  ];
   const [armed, setArmed] = useState(false);
 
   useEffect(() => {
@@ -798,20 +835,23 @@ function LibraryEntry({
       <button
         className={styles.entryUse}
         onClick={onUse}
-        title={`Paint “${item.name}” into this tile${item.createdBy ? ` · by ${item.createdBy}` : ""}${item.walkable ? "" : " · not walkable"}`}
+        title={hint.filter(Boolean).join(" · ")}
       >
         <canvas ref={ref} className={styles.thumb} />
-        <span className={styles.entryName}>{item.name}</span>
+        <span className={styles.entryName}>{name}</span>
       </button>
       <button
         className={`${styles.entryDelete} ${armed ? styles.armed : ""}`}
         onClick={() => (armed ? onDelete() : setArmed(true))}
-        aria-label={
-          armed ? `Confirm deleting ${item.name}` : `Delete ${item.name}`
-        }
-        title={armed ? "Click again to delete" : "Delete from library"}
+        aria-label={t(
+          { id: armed ? "library.deleteConfirm" : "library.delete" },
+          { name },
+        )}
+        title={t({
+          id: armed ? "library.deleteConfirmHint" : "library.deleteHint",
+        })}
       >
-        {armed ? "Delete?" : "×"}
+        {armed ? <FormattedMessage id="library.deleteArmed" /> : "×"}
       </button>
     </li>
   );

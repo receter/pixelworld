@@ -14,6 +14,7 @@ npm run lint       # ESLint
 npm run format     # Prettier
 npx tsc -b         # Type-check all three projects (app, node, server)
 npm run add-user -- <name> <password>   # Create a player or reset a password
+npm run block-player -- <name>          # Also unblock-player and delete-player
 ```
 
 There is no test framework. Type-check with `npx tsc -b` (the pre-push hook does too), not `npx tsc --noEmit`: the root `tsconfig.json` only has references, so that checks nothing.
@@ -33,6 +34,10 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 **Server.** Node runs the TypeScript directly, without a build. In `server/` and `shared/` that means only erasable syntax (no enums or parameter properties), `.ts` extensions in imports, and `import type` for types. Message contents are untrusted and validated by hand in `server/game.ts`. All SQL is in `Store` in `server/db.ts`, using the synchronous `node:sqlite`. The schema is only `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table also needs an `addMissingColumn` call in the `Store` constructor.
 
 **Google sign-in.** `server/google.ts` handles `/auth/google` and its callback, the only HTTP routes besides static files. The result is a short-lived ticket in an HttpOnly cookie that the server reads when the WebSocket opens; the URL hash only tells `GameClient.start` what to do. From there it is WebSocket messages (`google`, `signup`, `connectGoogle`) and the same session tokens as password logins. It only works on the address in `PUBLIC_URL`, so not on a second instance.
+
+**Languages.** All texts players see are in `src/i18n/en.ts` and `de.ts` and shown with react-intl; ids are type-checked, so a missing translation doesn't compile. The server never sends sentences, only an `ErrorCode`, whose text is the message `notice.<code>`.
+
+**Legal pages.** The privacy policy and terms are static pages in `public/`, each in German (`datenschutz.html`, `nutzungsbedingungen.html`) and English (`privacy.html`, `terms.html`). Change both languages together. The privacy policy lists exactly what is stored, so update it when a feature stores, logs or shares something new about players.
 
 **Client state.** `GameClient` owns the socket and the client's copy of the world, and is created once in `App.tsx`. It has two kinds of state:
 

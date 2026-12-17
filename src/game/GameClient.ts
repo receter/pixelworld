@@ -5,6 +5,7 @@ import {
 import {
   type ClientMessage,
   type Dir,
+  type ErrorCode,
   type Interaction,
   type LibraryItem,
   type PlayerState,
@@ -47,12 +48,16 @@ export type TileContent = Pick<
   "pixels" | "walkable" | "interaction"
 > | null;
 
+/** Something to tell the player: the text is the message `notice.<code>`. */
+export type Notice =
+  ErrorCode | "unreachable" | "googleFailed" | "googleOff" | "googleConnected";
+
 export interface UiState {
   status: Status;
-  authError: string | null;
+  authError: Notice | null;
   savedName: string | null;
   /** Set while someone new from Google chooses a name. */
-  signup: { needsCode: boolean; error: string | null } | null;
+  signup: { needsCode: boolean; error: Notice | null } | null;
   hasGoogle: boolean;
   world: WorldInfo | null;
   mode: Mode;
@@ -64,7 +69,7 @@ export interface UiState {
   tilesVersion: number;
   /** Counts how often another player changed the selected cell. */
   selectedChanges: number;
-  toast: { id: number; text: string } | null;
+  toast: { id: number; notice: Notice } | null;
 }
 
 const SESSION_KEY = "pixelworld.session";
@@ -147,9 +152,9 @@ export class GameClient {
     for (const listener of this.listeners) listener();
   }
 
-  showToast(text: string) {
+  showToast(notice: Notice) {
     window.clearTimeout(this.toastTimer);
-    this.setUi({ toast: { id: Date.now(), text } });
+    this.setUi({ toast: { id: Date.now(), notice } });
     this.toastTimer = window.setTimeout(
       () => this.setUi({ toast: null }),
       4000,
@@ -172,10 +177,10 @@ export class GameClient {
         this.connectGoogleOnWelcome = true;
         break;
       case "google-failed":
-        this.setUi({ authError: "Google sign-in failed, please try again" });
+        this.setUi({ authError: "googleFailed" });
         return;
       case "google-off":
-        this.setUi({ authError: "Google sign-in isn't set up here yet" });
+        this.setUi({ authError: "googleOff" });
         return;
     }
     this.resume();
@@ -240,7 +245,7 @@ export class GameClient {
       if (this.ui.status === "online" || this.ui.status === "reconnecting") {
         this.scheduleReconnect();
       } else if (this.ui.status === "connecting") {
-        const error = "Can't reach the server. Is it running?";
+        const error = "unreachable";
         const { signup, authError } = this.ui;
         this.setUi({
           status: "loggedOut",
@@ -296,7 +301,7 @@ export class GameClient {
         localStorage.removeItem(SESSION_KEY);
         this.setUi({
           status: "loggedOut",
-          authError: message.message,
+          authError: message.error,
           savedName: null,
           signup: null,
         });
@@ -314,18 +319,18 @@ export class GameClient {
           status: "loggedOut",
           signup: this.ui.signup && {
             ...this.ui.signup,
-            error: message.message,
+            error: message.error,
           },
         });
         return;
       case "googleConnected":
         this.setUi({ hasGoogle: true });
-        this.showToast("You can now log in with Google");
+        this.showToast("googleConnected");
         return;
       case "kicked":
         // Don't reconnect, or two windows would keep replacing each other.
         this.disconnect();
-        this.setUi({ status: "loggedOut", authError: message.message });
+        this.setUi({ status: "loggedOut", authError: message.error });
         return;
       case "tile": {
         const { x, y, pixels, walkable, interaction } = message.tile;
@@ -376,7 +381,7 @@ export class GameClient {
         });
         return;
       case "error":
-        this.showToast(message.message);
+        this.showToast(message.error);
         return;
     }
   }

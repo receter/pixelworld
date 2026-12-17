@@ -1,6 +1,8 @@
 import { type FormEvent, useState } from "react";
+import { FormattedMessage } from "react-intl";
 
 import type { GameClient, UiState } from "../game/GameClient.ts";
+import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./LoginScreen.module.css";
 import ui from "./ui.module.css";
 
@@ -25,7 +27,10 @@ export function LoginScreen({ client, ui: state }: Props) {
         <OriginTile />
         <h1 className={styles.title}>Pixelworld</h1>
         <p className={styles.subtitle}>
-          Entering <strong>{client.worldName}</strong>
+          <FormattedMessage
+            id="login.entering"
+            values={{ world: client.worldName }}
+          />
         </p>
 
         {state.savedName && (
@@ -36,9 +41,14 @@ export function LoginScreen({ client, ui: state }: Props) {
               disabled={busy}
               onClick={() => client.resume()}
             >
-              Continue as {state.savedName}
+              <FormattedMessage
+                id="login.continueAs"
+                values={{ name: state.savedName }}
+              />
             </button>
-            <p className={styles.or}>or</p>
+            <p className={styles.or}>
+              <FormattedMessage id="login.or" />
+            </p>
           </>
         )}
 
@@ -46,12 +56,16 @@ export function LoginScreen({ client, ui: state }: Props) {
           className={`${ui.button} ${state.savedName ? "" : ui.primary} ${styles.wide}`}
           href={client.googleUrl()}
         >
-          Continue with Google
+          <FormattedMessage id="login.google" />
         </a>
-        <p className={styles.or}>or log in with your password</p>
+        <p className={styles.or}>
+          <FormattedMessage id="login.orPassword" />
+        </p>
 
         <label className={styles.field}>
-          <span>Name</span>
+          <span>
+            <FormattedMessage id="login.name" />
+          </span>
           <input
             className={ui.input}
             value={name}
@@ -61,7 +75,9 @@ export function LoginScreen({ client, ui: state }: Props) {
           />
         </label>
         <label className={styles.field}>
-          <span>Password</span>
+          <span>
+            <FormattedMessage id="login.password" />
+          </span>
           <input
             className={ui.input}
             type="password"
@@ -73,7 +89,10 @@ export function LoginScreen({ client, ui: state }: Props) {
 
         {state.authError && (
           <p className={styles.error} role="alert">
-            {state.authError}
+            <FormattedMessage
+              id={`notice.${state.authError}`}
+              values={{ world: client.worldName }}
+            />
           </p>
         )}
 
@@ -82,8 +101,9 @@ export function LoginScreen({ client, ui: state }: Props) {
           className={`${ui.button} ${styles.wide}`}
           disabled={busy || !name.trim() || !password}
         >
-          {busy ? "Connecting…" : "Enter world"}
+          <FormattedMessage id={busy ? "login.connecting" : "login.submit"} />
         </button>
+        <FooterLinks />
       </form>
     </main>
   );

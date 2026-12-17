@@ -2,16 +2,16 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
+import sirv from "sirv";
 import { type WebSocket, WebSocketServer } from "ws";
 
-import { Store } from "./db.ts";
+import { DB_FILE, Store } from "./db.ts";
 import { GameServer } from "./game.ts";
 import { GoogleAuth } from "./google.ts";
 import { seed } from "./seed.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const PORT = Number(process.env.PORT ?? 3001);
-const DB_FILE = process.env.DB_FILE ?? path.join(ROOT, "data", "pixelworld.db");
 const DIST_DIR = path.join(ROOT, "dist");
 const HEARTBEAT_MS = 30_000;
 /** Where browsers reach the game. Google only redirects to addresses it knows. */
@@ -22,6 +22,11 @@ const PUBLIC_URL =
 const store = new Store(DB_FILE);
 seed(store);
 store.deleteExpiredSessions();
+// The privacy policy promises that expired sessions are gone within a day.
+const sessionCleanup = setInterval(
+  () => store.deleteExpiredSessions(),
+  24 * 60 * 60 * 1000,
+);
 const google = new GoogleAuth({
   publicUrl: PUBLIC_URL.replace(/\/+$/, ""),
   clientId: process.env.GOOGLE_CLIENT_ID ?? "",
@@ -33,49 +38,31 @@ const game = new GameServer(
   (process.env.SIGNUP_CODE ?? "").trim(),
 );
 
-const CONTENT_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-  ".json": "application/json",
-  ".woff2": "font/woff2",
-};
-
-/** Serves the built client from dist/ (after `npm run build`); in dev, Vite serves it. */
-function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
-  let file: string;
-  try {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    file = path.join(DIST_DIR, decodeURIComponent(url.pathname));
-  } catch {
-    res.writeHead(400).end();
-    return;
-  }
-  // Never serve anything outside dist/.
-  if (!file.startsWith(DIST_DIR + path.sep) && file !== DIST_DIR) {
-    res.writeHead(403).end();
-    return;
-  }
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    file = path.join(DIST_DIR, "index.html");
-  }
-  if (!fs.existsSync(file)) {
-    res
-      .writeHead(404, { "content-type": "text/plain" })
-      .end(
-        "Client not built. Use `npm run dev` for development or `npm run build` first.",
-      );
-    return;
-  }
-  res.writeHead(200, {
-    "content-type":
-      CONTENT_TYPES[path.extname(file)] ?? "application/octet-stream",
-  });
-  fs.createReadStream(file).pipe(res);
-}
+/**
+ * Serves the built client from dist/; in dev, Vite serves it. The files are
+ * looked up once at startup, so restart the server after `npm run build`.
+ */
+const serveStatic = fs.existsSync(DIST_DIR)
+  ? sirv(DIST_DIR, {
+      single: true,
+      etag: true,
+      setHeaders(res, pathname) {
+        // The build puts a hash of the content into the names in assets/.
+        res.setHeader(
+          "cache-control",
+          pathname.startsWith("/assets/")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
+        );
+      },
+    })
+  : (_req: http.IncomingMessage, res: http.ServerResponse) => {
+      res
+        .writeHead(404, { "content-type": "text/plain" })
+        .end(
+          "Client not built. Use `npm run dev` for development or `npm run build` first.",
+        );
+    };
 
 const server = http.createServer((req, res) => {
   if (!google.handleRequest(req, res)) serveStatic(req, res);
@@ -97,6 +84,7 @@ wss.on("connection", (ws, req) => {
 
 // Drop connections that stopped answering pings (closed laptops, lost Wi-Fi).
 const heartbeat = setInterval(() => {
+  game.removeInactivePlayers();
   for (const ws of wss.clients) {
     if (!alive.get(ws)) {
       ws.terminate();
@@ -119,6 +107,7 @@ server.listen(PORT, () => {
 
 function shutdown() {
   clearInterval(heartbeat);
+  clearInterval(sessionCleanup);
   for (const ws of wss.clients) ws.close(1001, "Server shutting down");
   server.close();
   store.close();
