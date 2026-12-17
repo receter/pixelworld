@@ -159,8 +159,8 @@ everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click
 to pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. The
 one pixel border around the tile shows the neighbouring tiles, each side dimmed until
 you point at it; colors can be picked from it too. Click a library tile to paint it
-into the cell you're editing. Tick Interactable to give the tile a text; in edit
-mode these tiles have a "!" in their corner.
+into the cell you're editing; the ones you used last come first. Tick Interactable to
+give the tile a text; in edit mode these tiles have a "!" in their corner.
 
 ## How it works
 

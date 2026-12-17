@@ -260,6 +260,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* Takes the panel's width, but many tiles never make the panel wider. */
+  contain: inline-size;
   border-top: 2px solid var(--line);
   padding-top: 12px;
 }

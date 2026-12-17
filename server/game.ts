@@ -199,6 +199,8 @@ export class GameServer {
         return this.clearTile(client, message.x, message.y);
       case "librarySave":
         return this.librarySave(client, message);
+      case "libraryUse":
+        return this.libraryUse(client, message.id);
       case "libraryDelete":
         return this.libraryDelete(client, message.id);
       case "connectGoogle":
@@ -406,7 +408,7 @@ export class GameServer {
       hasGoogle: user.google_id !== null,
       world: { name: world.name, tileSize: world.tile_size },
       tiles: this.store.listTiles(world.id),
-      library: this.store.listLibrary(world.id),
+      library: this.store.listLibrary(world.id, user.id),
       players: [...room.clients].flatMap((c) => (c.player ? [c.player] : [])),
       texts: room.visibleTexts(),
     });
@@ -572,7 +574,18 @@ export class GameServer {
       message.walkable === true,
       client.user!.id,
     );
-    room.broadcast({ t: "libraryAdded", item });
+    // Saving counts as using, so the new tile comes first for its creator.
+    this.store.useLibraryItem(room.world.id, item.id, client.user!.id);
+    room.broadcast({ t: "libraryAdded", item, by: client.user!.id });
+  }
+
+  private libraryUse(client: Client, id: unknown) {
+    if (!Number.isInteger(id)) return;
+    this.store.useLibraryItem(
+      client.room!.world.id,
+      id as number,
+      client.user!.id,
+    );
   }
 
   private libraryDelete(client: Client, id: unknown) {

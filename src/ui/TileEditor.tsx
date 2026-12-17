@@ -286,12 +286,14 @@ export function TileEditor({
     client.closeEditor();
   };
 
-  const loadLibraryTile = (item: LibraryItem) =>
+  const loadLibraryTile = (item: LibraryItem) => {
     edit({
       pixels: decodePixels(item.pixels),
       walkable: origin || item.walkable,
       interaction, // belongs to the place, not to how it looks
     });
+    client.useLibraryTile(item.id);
+  };
 
   const saveToLibrary = (event: FormEvent) => {
     event.preventDefault();

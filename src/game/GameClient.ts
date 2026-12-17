@@ -113,6 +113,8 @@ export class GameClient {
     string,
     { cell: Cell; unconfirmed: number; unsent: boolean; timer?: number }
   >();
+  /** Library tiles used since the library was last sorted, oldest first. */
+  private usedTiles: number[] = [];
   private listeners = new Set<() => void>();
   private ui: UiState;
 
@@ -373,7 +375,12 @@ export class GameClient {
         this.texts.delete(message.id);
         return;
       case "libraryAdded":
-        this.setUi({ library: [...this.ui.library, message.item] });
+        if (message.by === this.me?.id) {
+          this.rememberUse(message.item.id);
+          this.setUi({ library: [message.item, ...this.ui.library] });
+        } else {
+          this.setUi({ library: [...this.ui.library, message.item] });
+        }
         return;
       case "libraryDeleted":
         this.setUi({
@@ -418,6 +425,7 @@ export class GameClient {
       this.others.set(player.id, walkerFrom(player));
     }
     this.me = walkerFrom(message.you);
+    this.usedTiles = []; // the server's order already includes them
     this.setUi({
       status: "online",
       authError: null,
@@ -563,7 +571,8 @@ export class GameClient {
   select(cell: Cell) {
     const current = this.ui.selected;
     if (current?.x === cell.x && current?.y === cell.y) return;
-    this.setUi({ selected: cell });
+    // Only sorted when an editor opens, so tiles don't move while choosing one.
+    this.setUi({ selected: cell, library: this.sortedLibrary() });
   }
 
   closeEditor() {
@@ -629,6 +638,27 @@ export class GameClient {
       pixels: encodePixels(pixels),
       walkable,
     });
+  }
+
+  /** Tells the server that the player painted with a library tile. */
+  useLibraryTile(id: number) {
+    this.rememberUse(id);
+    this.send({ t: "libraryUse", id });
+  }
+
+  private rememberUse(id: number) {
+    this.usedTiles = [...this.usedTiles.filter((used) => used !== id), id];
+  }
+
+  /** The library with the tiles used since the last time moved to the front. */
+  private sortedLibrary(): LibraryItem[] {
+    const { library } = this.ui;
+    const used = this.usedTiles
+      .map((id) => library.find((item) => item.id === id))
+      .filter((item) => item !== undefined)
+      .reverse();
+    this.usedTiles = [];
+    return [...used, ...library.filter((item) => !used.includes(item))];
   }
 
   deleteFromLibrary(id: number) {

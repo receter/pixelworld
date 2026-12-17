@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS library (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS library_uses (
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  library_id INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+  used_at    INTEGER NOT NULL,
+  PRIMARY KEY (user_id, library_id)
+);
+
 CREATE TABLE IF NOT EXISTS positions (
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   world_id INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
@@ -351,14 +358,19 @@ export class Store {
 
   // Tile library
 
-  listLibrary(worldId: number): LibraryItem[] {
+  /** The tiles the player used last come first, the ones never used last. */
+  listLibrary(worldId: number, userId: number): LibraryItem[] {
     const rows = this.db
       .prepare(
         `SELECT l.id, l.name, l.pixels, l.walkable, u.name AS created_by_name
-         FROM library l LEFT JOIN users u ON u.id = l.created_by
-         WHERE l.world_id = ? ORDER BY l.id`,
+         FROM library l
+         LEFT JOIN users u ON u.id = l.created_by
+         LEFT JOIN library_uses uses
+           ON uses.library_id = l.id AND uses.user_id = ?
+         WHERE l.world_id = ?
+         ORDER BY uses.used_at DESC NULLS LAST, l.id`,
       )
-      .all(worldId) as unknown as LibraryRow[];
+      .all(userId, worldId) as unknown as LibraryRow[];
     return rows.map(libraryItemFromRow);
   }
 
@@ -383,6 +395,18 @@ export class Store {
       )
       .get(result.lastInsertRowid) as unknown as LibraryRow;
     return libraryItemFromRow(row);
+  }
+
+  /** Remembers when the player last used a tile. Ignores unknown tiles. */
+  useLibraryItem(worldId: number, id: number, userId: number) {
+    this.db
+      .prepare(
+        `INSERT INTO library_uses (user_id, library_id, used_at)
+         SELECT ?, id, ? FROM library WHERE world_id = ? AND id = ?
+         ON CONFLICT (user_id, library_id) DO UPDATE SET
+           used_at = excluded.used_at`,
+      )
+      .run(userId, Date.now(), worldId, id);
   }
 
   deleteLibraryItem(worldId: number, id: number): boolean {

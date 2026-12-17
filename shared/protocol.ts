@@ -103,6 +103,8 @@ export type ClientMessage =
     }
   | { t: "clearTile"; x: number; y: number }
   | { t: "librarySave"; name: string; pixels: string; walkable: boolean }
+  /** Puts a library tile first in this player's own order. */
+  | { t: "libraryUse"; id: number }
   | { t: "libraryDelete"; id: number };
 
 /** Why the server refused something. The client has a text for each language. */
@@ -141,6 +143,7 @@ export type ServerMessage =
       hasGoogle: boolean;
       world: WorldInfo;
       tiles: TileData[];
+      /** The tiles this player used last come first. */
       library: LibraryItem[];
       players: PlayerState[];
       texts: WorldText[];
@@ -155,7 +158,7 @@ export type ServerMessage =
   | { t: "position"; x: number; y: number; dir: Dir }
   | { t: "textShown"; text: WorldText }
   | { t: "textHidden"; id: number }
-  | { t: "libraryAdded"; item: LibraryItem }
+  | { t: "libraryAdded"; item: LibraryItem; by: number }
   | { t: "libraryDeleted"; id: number }
   | { t: "error"; error: ErrorCode }
   | { t: "kicked"; error: ErrorCode };
