@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-This starts the game server on port 3001 and Vite on 5173 (or the next free
+This starts the game server on port 3001 and Vite on 5175 (or the next free
 port). Open the Vite URL and log in as **receter** / **12345**.
 
 Add more players (or reset a password) with:
@@ -25,15 +25,35 @@ Add more players (or reset a password) with:
 npm run add-user -- <name> <password>
 ```
 
-| Variable                | Default              | Purpose                                                   |
-| ----------------------- | -------------------- | --------------------------------------------------------- |
-| `PORT`                  | `3001`               | Game server port                                          |
-| `DB_FILE`               | `data/pixelworld.db` | SQLite database file                                      |
-| `FIRST_PLAYER_PASSWORD` | `12345`              | Password for `receter` when the database is first created |
+| Variable                | Default                 | Purpose                                                            |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `PORT`                  | `3001`                  | Game server port                                                   |
+| `DB_FILE`               | `data/pixelworld.db`    | SQLite database file                                               |
+| `FIRST_PLAYER_PASSWORD` | `12345`                 | Password for `receter` when the database is first created          |
+| `GOOGLE_CLIENT_ID`      |                         | OAuth client for Google sign-in                                    |
+| `GOOGLE_CLIENT_SECRET`  |                         | Its secret                                                         |
+| `PUBLIC_URL`            | `http://localhost:5175` | Address players open; no default in production                     |
+| `SIGNUP_CODE`           |                         | Invite code for new players, `open` for everyone, empty for nobody |
+
+`npm run dev` and `npm start` read these from `.env` if it exists.
 
 On first start the server creates world `world1` (32×32 px tiles), its origin
 tile and the player `receter`. Delete `data/` to start over with an empty
 world.
+
+## Sign-in with Google
+
+Create an OAuth client of type "Web application" in the
+[Google Cloud Console](https://console.cloud.google.com) with these redirect URIs,
+then fill in `.env` (see `.env.example`):
+
+- `http://localhost:5175/auth/google/callback`
+- `https://pixelworld.example.com/auth/google/callback`
+
+New players choose a name and enter the invite code. Existing players log in with
+their password once and press **Connect Google**. Only Google's account id is
+stored, no name or email address. Locally it only works on port 5175, because
+Google has to know the exact address.
 
 ## Deploy with Docker
 
@@ -41,7 +61,8 @@ One container serves both the client and the WebSocket. The database lives in a
 Docker volume, so it survives rebuilds.
 
 On the server, clone the repo and choose a password for `receter`. The
-development password is public, so the container won't start without your own:
+development password is public, so the container won't start without your own.
+For Google sign-in, set the other variables too:
 
 ```sh
 cp .env.example .env     # then set FIRST_PLAYER_PASSWORD
@@ -139,6 +160,7 @@ server/
   game.ts            login, rooms per world, movement and edit validation
   db.ts              SQLite schema and queries (node:sqlite)
   seed.ts            first world, origin tile and first player
+  google.ts          sign-in with Google (OpenID Connect)
   auth.ts            scrypt password hashes, session tokens
   add-user.ts        CLI for creating players
 src/

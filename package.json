@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,web -c green,cyan \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "node --watch server/index.ts",
+    "dev:server": "node --watch --env-file-if-exists=.env server/index.ts",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
-    "start": "node server/index.ts",
+    "start": "node --env-file-if-exists=.env server/index.ts",
     "add-user": "node server/add-user.ts",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -17,6 +17,7 @@
     "fix": "eslint --fix ."
   },
   "dependencies": {
+    "openid-client": "^6.9.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "ws": "^8.23.2"

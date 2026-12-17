@@ -56,6 +56,14 @@ export function Hud({ client, ui: state }: Props) {
         <button className={ui.button} onClick={toggleFullscreen}>
           Fullscreen
         </button>
+        {!state.hasGoogle && (
+          <button
+            className={ui.button}
+            onClick={() => location.assign(client.googleUrl(true))}
+          >
+            Connect Google
+          </button>
+        )}
         <button className={ui.button} onClick={() => client.logout()}>
           Log out
         </button>

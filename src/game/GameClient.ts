@@ -51,6 +51,9 @@ export interface UiState {
   status: Status;
   authError: string | null;
   savedName: string | null;
+  /** Set while someone new from Google chooses a name. */
+  signup: { needsCode: boolean; error: string | null } | null;
+  hasGoogle: boolean;
   world: WorldInfo | null;
   mode: Mode;
   selected: Cell | null;
@@ -95,6 +98,8 @@ export class GameClient {
   rightInset = 0;
 
   private ws: WebSocket | null = null;
+  /** Set after returning from Google, until we are in the world. */
+  private connectGoogleOnWelcome = false;
   private reconnectAttempt = 0;
   private reconnectTimer: number | undefined;
   private toastTimer: number | undefined;
@@ -113,6 +118,8 @@ export class GameClient {
       status: "loggedOut",
       authError: null,
       savedName: session?.name ?? null,
+      signup: null,
+      hasGoogle: false,
       world: null,
       mode: "play",
       selected: null,
@@ -151,6 +158,44 @@ export class GameClient {
 
   // Connection and login
 
+  /** Logs in after returning from Google, or resumes a stored session. */
+  start() {
+    const outcome = location.hash.slice(1);
+    if (outcome.startsWith("google")) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    switch (outcome) {
+      case "google":
+        this.connect({ t: "google", world: this.worldName });
+        return;
+      case "google-connect":
+        this.connectGoogleOnWelcome = true;
+        break;
+      case "google-failed":
+        this.setUi({ authError: "Google sign-in failed, please try again" });
+        return;
+      case "google-off":
+        this.setUi({ authError: "Google sign-in isn't set up here yet" });
+        return;
+    }
+    this.resume();
+  }
+
+  /** The page that sends the browser to Google. It returns to `start`. */
+  googleUrl(connect = false): string {
+    const params = new URLSearchParams({ world: this.worldName });
+    if (connect) params.set("connect", "1");
+    return `/auth/google?${params}`;
+  }
+
+  signup(name: string, code: string) {
+    this.connect({ t: "signup", name, code, world: this.worldName });
+  }
+
+  cancelSignup() {
+    this.setUi({ signup: null });
+  }
+
   /** Resumes a stored session, if there is one. Returns whether it tried. */
   resume(): boolean {
     const session = readSession();
@@ -179,6 +224,7 @@ export class GameClient {
     this.setUi({
       status: inWorld ? "reconnecting" : "connecting",
       authError: null,
+      signup: this.ui.signup && { ...this.ui.signup, error: null },
     });
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${protocol}://${location.host}/ws`);
@@ -194,10 +240,12 @@ export class GameClient {
       if (this.ui.status === "online" || this.ui.status === "reconnecting") {
         this.scheduleReconnect();
       } else if (this.ui.status === "connecting") {
+        const error = "Can't reach the server. Is it running?";
+        const { signup, authError } = this.ui;
         this.setUi({
           status: "loggedOut",
-          authError:
-            this.ui.authError ?? "Can't reach the server. Is it running?",
+          authError: authError ?? error,
+          signup: signup && { ...signup, error },
         });
       }
     };
@@ -250,7 +298,29 @@ export class GameClient {
           status: "loggedOut",
           authError: message.message,
           savedName: null,
+          signup: null,
         });
+        return;
+      case "chooseName":
+        this.disconnect();
+        this.setUi({
+          status: "loggedOut",
+          signup: { needsCode: message.needsCode, error: null },
+        });
+        return;
+      case "signupError":
+        this.disconnect();
+        this.setUi({
+          status: "loggedOut",
+          signup: this.ui.signup && {
+            ...this.ui.signup,
+            error: message.message,
+          },
+        });
+        return;
+      case "googleConnected":
+        this.setUi({ hasGoogle: true });
+        this.showToast("You can now log in with Google");
         return;
       case "kicked":
         // Don't reconnect, or two windows would keep replacing each other.
@@ -347,6 +417,8 @@ export class GameClient {
       status: "online",
       authError: null,
       savedName: message.you.name,
+      signup: null,
+      hasGoogle: message.hasGoogle,
       world: message.world,
       library: message.library,
       position: { x: message.you.x, y: message.you.y },
@@ -354,6 +426,10 @@ export class GameClient {
       tilesVersion: this.ui.tilesVersion + 1,
     });
     for (const { cell, content } of missed) this.editTile(cell, content);
+    if (this.connectGoogleOnWelcome) {
+      this.connectGoogleOnWelcome = false;
+      this.send({ t: "connectGoogle" });
+    }
   }
 
   private onTileChanged(cell: Cell, content: TileContent, by: number) {

@@ -9,6 +9,10 @@ services:
     environment:
       - PORT=4001
       - FIRST_PLAYER_PASSWORD=${FIRST_PLAYER_PASSWORD:?Set it in .env, see .env.example}
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - SIGNUP_CODE=${SIGNUP_CODE:-}
     volumes:
       - data:/app/data
     restart: unless-stopped

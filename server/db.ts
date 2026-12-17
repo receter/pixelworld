@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY,
   name          TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT    NOT NULL,
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  google_id     TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -66,7 +67,9 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export interface UserRow {
   id: number;
   name: string;
+  /** Empty for players who signed up with Google, so no password matches. */
   password_hash: string;
+  google_id: string | null;
 }
 
 export interface WorldRow {
@@ -115,6 +118,10 @@ export class Store {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
     this.addMissingColumn("tiles", "interaction", "TEXT");
+    this.addMissingColumn("users", "google_id", "TEXT");
+    this.db.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS users_google_id ON users (google_id)",
+    );
   }
 
   /** CREATE TABLE IF NOT EXISTS leaves older databases without newer columns. */
@@ -135,8 +142,36 @@ export class Store {
 
   findUserByName(name: string): UserRow | undefined {
     return this.db
-      .prepare("SELECT id, name, password_hash FROM users WHERE name = ?")
+      .prepare(
+        "SELECT id, name, password_hash, google_id FROM users WHERE name = ?",
+      )
       .get(name) as UserRow | undefined;
+  }
+
+  findUserByGoogleId(googleId: string): UserRow | undefined {
+    return this.db
+      .prepare(
+        "SELECT id, name, password_hash, google_id FROM users WHERE google_id = ?",
+      )
+      .get(googleId) as UserRow | undefined;
+  }
+
+  createGoogleUser(name: string, googleId: string) {
+    this.db
+      .prepare(
+        "INSERT INTO users (name, password_hash, google_id, created_at) VALUES (?, '', ?, ?)",
+      )
+      .run(name, googleId, Date.now());
+  }
+
+  /** Returns false when the player already has a Google account. */
+  connectGoogle(userId: number, googleId: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE users SET google_id = ? WHERE id = ? AND google_id IS NULL",
+      )
+      .run(googleId, userId);
+    return Number(result.changes) > 0;
   }
 
   createUser(name: string, passwordHash: string): number {
@@ -165,7 +200,7 @@ export class Store {
   findSessionUser(token: string): UserRow | undefined {
     return this.db
       .prepare(
-        `SELECT u.id, u.name, u.password_hash FROM sessions s
+        `SELECT u.id, u.name, u.password_hash, u.google_id FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.created_at > ?`,
       )

@@ -21,6 +21,13 @@ export function verifyPassword(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(expected, actual);
 }
 
+/** Compares two secrets without revealing through timing how much matches. */
+export function isSameSecret(a: string, b: string): boolean {
+  const digest = (text: string) =>
+    crypto.createHash("sha256").update(text).digest();
+  return crypto.timingSafeEqual(digest(a), digest(b));
+}
+
 export function newSessionToken(): string {
   return crypto.randomBytes(24).toString("base64url");
 }

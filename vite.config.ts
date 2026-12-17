@@ -7,7 +7,12 @@ const GAME_SERVER = `http://localhost:${process.env.PORT ?? 3001}`;
 export default defineConfig({
   plugins: [react()],
   server: {
-    // The game server (server/index.ts) handles the WebSocket; Vite forwards it.
-    proxy: { "/ws": { target: GAME_SERVER, ws: true } },
+    // Google sign-in only works on this port, because Google has to know the address.
+    port: 5175,
+    // The game server (server/index.ts) handles these; Vite forwards them.
+    proxy: {
+      "/ws": { target: GAME_SERVER, ws: true },
+      "/auth": { target: GAME_SERVER },
+    },
   },
 });

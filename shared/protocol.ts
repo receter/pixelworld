@@ -28,6 +28,9 @@ export const MAX_COORD = 1_000_000;
 
 export const MAX_LIBRARY_NAME = 40;
 
+/** The names players can choose when they sign up. */
+export const PLAYER_NAME_PATTERN = /^[A-Za-z0-9_-]{3,16}$/;
+
 export const MAX_INTERACTION_TEXT = 160;
 
 /** What happens when a player interacts with a tile. More kinds can follow. */
@@ -77,6 +80,12 @@ export interface PlayerState {
 export type ClientMessage =
   | { t: "login"; name: string; password: string; world: string }
   | { t: "resume"; token: string; world: string }
+  /** Log in with the Google account this browser just signed in to. */
+  | { t: "google"; world: string }
+  /** Create a player for that Google account, after `chooseName`. */
+  | { t: "signup"; name: string; code: string; world: string }
+  /** Add that Google account to the player who is logged in. */
+  | { t: "connectGoogle" }
   | { t: "logout" }
   | { t: "move"; x: number; y: number; dir: Dir }
   | { t: "face"; dir: Dir }
@@ -98,10 +107,16 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { t: "authError"; message: string }
+  /** The Google account has no player yet. */
+  | { t: "chooseName"; needsCode: boolean }
+  | { t: "signupError"; message: string }
+  | { t: "googleConnected" }
   | {
       t: "welcome";
       token: string;
       you: PlayerState;
+      /** Whether this player can log in with Google. */
+      hasGoogle: boolean;
       world: WorldInfo;
       tiles: TileData[];
       library: LibraryItem[];

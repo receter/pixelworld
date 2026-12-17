@@ -11,12 +11,14 @@ import {
   MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
   ORIGIN,
+  PLAYER_NAME_PATTERN,
   type PlayerState,
   type ServerMessage,
   type WorldText,
 } from "../shared/protocol.ts";
-import { newSessionToken, verifyPassword } from "./auth.ts";
+import { isSameSecret, newSessionToken, verifyPassword } from "./auth.ts";
 import type { Store, UserRow, WorldRow } from "./db.ts";
+import type { GoogleAuth } from "./google.ts";
 
 const AUTH_TIMEOUT_MS = 60_000;
 const MAX_FAILED_LOGINS = 5;
@@ -31,6 +33,8 @@ interface Client {
   ws: WebSocket;
   user?: { id: number; name: string };
   token?: string;
+  /** Set when this browser just signed in with Google, see GoogleAuth. */
+  googleTicket?: string;
   room?: Room;
   player?: PlayerState;
   moveBudget: number;
@@ -116,15 +120,21 @@ function dirBetween(dx: number, dy: number): Dir {
 
 export class GameServer {
   private readonly store: Store;
+  private readonly google: GoogleAuth;
+  /** Empty: nobody can sign up. "open": everyone can. Otherwise the invite code. */
+  private readonly signupCode: string;
   private readonly rooms = new Map<number, Room>();
 
-  constructor(store: Store) {
+  constructor(store: Store, google: GoogleAuth, signupCode: string) {
     this.store = store;
+    this.google = google;
+    this.signupCode = signupCode;
   }
 
-  handleConnection(ws: WebSocket) {
+  handleConnection(ws: WebSocket, googleTicket?: string) {
     const client: Client = {
       ws,
+      googleTicket,
       moveBudget: MOVE_BURST,
       moveBudgetAt: Date.now(),
       failedLogins: 0,
@@ -162,6 +172,8 @@ export class GameServer {
     if (!client.user || !client.room || !client.player) {
       if (message.t === "login") this.login(client, message);
       else if (message.t === "resume") this.resume(client, message);
+      else if (message.t === "google") this.googleLogin(client, message);
+      else if (message.t === "signup") this.signup(client, message);
       else send(client, { t: "authError", message: "Please log in first" });
       return;
     }
@@ -183,12 +195,16 @@ export class GameServer {
         return this.librarySave(client, message);
       case "libraryDelete":
         return this.libraryDelete(client, message.id);
+      case "connectGoogle":
+        return this.connectGoogle(client);
       case "logout":
         if (client.token) this.store.deleteSession(client.token);
         client.ws.close(1000, "Logged out");
         return;
       case "login":
       case "resume":
+      case "google":
+      case "signup":
         send(client, { t: "error", message: "Already logged in" });
         return;
     }
@@ -214,9 +230,99 @@ export class GameServer {
       return;
     }
 
+    this.startSession(client, user, message.world);
+  }
+
+  private startSession(client: Client, user: UserRow, world: unknown) {
     const token = newSessionToken();
     this.store.createSession(token, user.id);
-    this.join(client, user, token, message.world);
+    this.join(client, user, token, world);
+  }
+
+  private googleLogin(
+    client: Client,
+    message: Extract<ClientMessage, { t: "google" }>,
+  ) {
+    const googleId = this.requireGoogleId(client);
+    if (!googleId) return;
+    const user = this.store.findUserByGoogleId(googleId);
+    if (user) {
+      this.google.useUp(client.googleTicket!);
+      this.startSession(client, user, message.world);
+    } else if (!this.signupCode) {
+      send(client, {
+        t: "authError",
+        message: "New players can't sign up at the moment",
+      });
+    } else {
+      send(client, {
+        t: "chooseName",
+        needsCode: this.signupCode !== "open",
+      });
+    }
+  }
+
+  private signup(
+    client: Client,
+    message: Extract<ClientMessage, { t: "signup" }>,
+  ) {
+    const googleId = this.requireGoogleId(client);
+    if (!googleId) return;
+    const ticket = client.googleTicket!;
+    const fail = (text: string) =>
+      send(client, { t: "signupError", message: text });
+
+    let user = this.store.findUserByGoogleId(googleId);
+    if (!user) {
+      const name = typeof message.name === "string" ? message.name.trim() : "";
+      const code = typeof message.code === "string" ? message.code.trim() : "";
+      if (!this.signupCode) {
+        return fail("New players can't sign up at the moment");
+      }
+      if (this.signupCode !== "open" && !isSameSecret(code, this.signupCode)) {
+        this.google.countWrongCode(ticket);
+        return fail("This invite code is wrong");
+      }
+      if (!PLAYER_NAME_PATTERN.test(name)) {
+        return fail("Use 3 to 16 letters, digits, _ or - for your name");
+      }
+      if (this.store.findUserByName(name)) {
+        return fail("This name is already taken");
+      }
+      this.store.createGoogleUser(name, googleId);
+      user = this.store.findUserByGoogleId(googleId)!;
+      console.log(`[game] ${user.name} signed up with Google`);
+    }
+    this.google.useUp(ticket);
+    this.startSession(client, user, message.world);
+  }
+
+  private requireGoogleId(client: Client): string | undefined {
+    const googleId = this.google.googleIdFor(client.googleTicket);
+    if (!googleId) {
+      send(client, {
+        t: "authError",
+        message: "Your Google sign-in expired, please try again",
+      });
+    }
+    return googleId;
+  }
+
+  private connectGoogle(client: Client) {
+    const fail = (text: string) => send(client, { t: "error", message: text });
+    const googleId = this.google.googleIdFor(client.googleTicket);
+    if (!googleId) {
+      return fail("Your Google sign-in expired, please try again");
+    }
+    this.google.useUp(client.googleTicket!);
+    const owner = this.store.findUserByGoogleId(googleId);
+    if (owner && owner.id !== client.user!.id) {
+      return fail("This Google account already belongs to another player");
+    }
+    if (!owner && !this.store.connectGoogle(client.user!.id, googleId)) {
+      return fail("You already have a different Google account connected");
+    }
+    send(client, { t: "googleConnected" });
   }
 
   private resume(
@@ -286,6 +392,7 @@ export class GameServer {
       t: "welcome",
       token,
       you: player,
+      hasGoogle: user.google_id !== null,
       world: { name: world.name, tileSize: world.tile_size },
       tiles: this.store.listTiles(world.id),
       library: this.store.listLibrary(world.id),

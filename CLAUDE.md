@@ -32,6 +32,8 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 **Server.** Node runs the TypeScript directly, without a build. In `server/` and `shared/` that means only erasable syntax (no enums or parameter properties), `.ts` extensions in imports, and `import type` for types. Message contents are untrusted and validated by hand in `server/game.ts`. All SQL is in `Store` in `server/db.ts`, using the synchronous `node:sqlite`. The schema is only `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table also needs an `addMissingColumn` call in the `Store` constructor.
 
+**Google sign-in.** `server/google.ts` handles `/auth/google` and its callback, the only HTTP routes besides static files. The result is a short-lived ticket in an HttpOnly cookie that the server reads when the WebSocket opens; the URL hash only tells `GameClient.start` what to do. From there it is WebSocket messages (`google`, `signup`, `connectGoogle`) and the same session tokens as password logins. It only works on the address in `PUBLIC_URL`, so not on a second instance.
+
 **Client state.** `GameClient` owns the socket and the client's copy of the world, and is created once in `App.tsx`. It has two kinds of state:
 
 - `UiState` is immutable and read by React through `useSyncExternalStore`.

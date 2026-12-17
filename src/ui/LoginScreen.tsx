@@ -38,9 +38,17 @@ export function LoginScreen({ client, ui: state }: Props) {
             >
               Continue as {state.savedName}
             </button>
-            <p className={styles.or}>or log in</p>
+            <p className={styles.or}>or</p>
           </>
         )}
+
+        <a
+          className={`${ui.button} ${state.savedName ? "" : ui.primary} ${styles.wide}`}
+          href={client.googleUrl()}
+        >
+          Continue with Google
+        </a>
+        <p className={styles.or}>or log in with your password</p>
 
         <label className={styles.field}>
           <span>Name</span>
@@ -49,7 +57,6 @@ export function LoginScreen({ client, ui: state }: Props) {
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoComplete="username"
-            autoFocus={!state.savedName}
             spellCheck={false}
           />
         </label>
@@ -72,7 +79,7 @@ export function LoginScreen({ client, ui: state }: Props) {
 
         <button
           type="submit"
-          className={`${ui.button} ${state.savedName ? "" : ui.primary} ${styles.wide}`}
+          className={`${ui.button} ${styles.wide}`}
           disabled={busy || !name.trim() || !password}
         >
           {busy ? "Connecting…" : "Enter world"}
@@ -83,7 +90,7 @@ export function LoginScreen({ client, ui: state }: Props) {
 }
 
 /** The green origin tile with your character standing on it. */
-function OriginTile() {
+export function OriginTile() {
   return (
     <div className={styles.origin} aria-hidden>
       <div className={styles.sprite} />
