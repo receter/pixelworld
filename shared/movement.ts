@@ -19,8 +19,35 @@ export const RUN_SPEED = 280;
 /** The server refuses moves longer than this in one direction. */
 export const MAX_MOVE = 64;
 
-/** Whether nobody can enter a cell. */
-export type IsSolid = (cellX: number, cellY: number) => boolean;
+/**
+ * Which pixels of a tile block players, one bit per pixel, row by row. Only
+ * tiles that aren't walkable have one, and without it they block as a whole.
+ */
+export type Hitbox = ArrayLike<number>;
+
+export const hitboxLength = (tileSize: number) =>
+  Math.ceil((tileSize * tileSize) / 8);
+
+export function isBlocked(
+  hitbox: Hitbox,
+  tileSize: number,
+  x: number,
+  y: number,
+): boolean {
+  const bit = y * tileSize + x;
+  return ((hitbox[bit >> 3] >> (bit & 7)) & 1) === 1;
+}
+
+/** What blocks players in a cell: all of it (true), nothing, or some pixels. */
+export type SolidAt = (cellX: number, cellY: number) => boolean | Hitbox;
+
+/** The same for a tile, or for a cell without one. */
+export function solidPart(
+  tile: { walkable: boolean; hitbox: Hitbox | null } | undefined,
+): boolean | Hitbox {
+  if (!tile) return true;
+  return tile.walkable ? false : (tile.hitbox ?? true);
+}
 
 /** The cell a player stands on. */
 export function cellAt({ x, y }: Position, tileSize: number): Position {
@@ -32,36 +59,64 @@ export function cellCenter(cell: Position, tileSize: number): Position {
   return { x: cell.x * tileSize + half, y: cell.y * tileSize + half };
 }
 
-/** The cells under the hitbox, from the first to the last in each direction. */
-function cellsUnder({ x, y }: Position, tileSize: number) {
+/** The world pixels under a player's hitbox; the last ones are included. */
+function area({ x, y }: Position) {
   const left = x - HITBOX.width / 2;
   const top = y - HITBOX.height / 2;
   return {
-    x0: Math.floor(left / tileSize),
-    y0: Math.floor(top / tileSize),
-    x1: Math.floor((left + HITBOX.width - 1) / tileSize),
-    y1: Math.floor((top + HITBOX.height - 1) / tileSize),
+    left,
+    top,
+    right: left + HITBOX.width - 1,
+    bottom: top + HITBOX.height - 1,
   };
 }
 
+/** Whether a player at this position is on something solid in a cell. */
+function touches(
+  position: Position,
+  cell: Position,
+  tileSize: number,
+  solid: boolean | Hitbox,
+): boolean {
+  if (solid === false) return false;
+  const { left, top, right, bottom } = area(position);
+  // In pixels of the tile.
+  const x0 = Math.max(0, left - cell.x * tileSize);
+  const y0 = Math.max(0, top - cell.y * tileSize);
+  const x1 = Math.min(tileSize - 1, right - cell.x * tileSize);
+  const y1 = Math.min(tileSize - 1, bottom - cell.y * tileSize);
+  if (solid === true) return x0 <= x1 && y0 <= y1;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (isBlocked(solid, tileSize, x, y)) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Whether a player can go from one position to the one next to it. Solid cells
- * the player is already in don't count: someone can make a tile solid while a
- * player stands on it, and then they have to be able to leave.
+ * Whether a player can go from one position to the one next to it. A cell whose
+ * solid part the player is already on doesn't count: someone can make a tile
+ * solid while a player stands on it, and then they have to be able to leave.
  */
 export function canStep(
   from: Position,
   to: Position,
   tileSize: number,
-  isSolid: IsSolid,
+  solidAt: SolidAt,
 ): boolean {
-  const before = cellsUnder(from, tileSize);
-  const after = cellsUnder(to, tileSize);
-  for (let y = after.y0; y <= after.y1; y++) {
-    for (let x = after.x0; x <= after.x1; x++) {
-      const alreadyIn =
-        x >= before.x0 && x <= before.x1 && y >= before.y0 && y <= before.y1;
-      if (!alreadyIn && isSolid(x, y)) return false;
+  const { left, top, right, bottom } = area(to);
+  const lastX = Math.floor(right / tileSize);
+  const lastY = Math.floor(bottom / tileSize);
+  for (let y = Math.floor(top / tileSize); y <= lastY; y++) {
+    for (let x = Math.floor(left / tileSize); x <= lastX; x++) {
+      const solid = solidAt(x, y);
+      if (
+        touches(to, { x, y }, tileSize, solid) &&
+        !touches(from, { x, y }, tileSize, solid)
+      ) {
+        return false;
+      }
     }
   }
   return true;
@@ -76,11 +131,12 @@ export function canMove(
   from: Position,
   to: Position,
   tileSize: number,
-  isSolid: IsSolid,
+  solidAt: SolidAt,
 ): boolean {
   const width = Math.abs(to.x - from.x);
   const height = Math.abs(to.y - from.y);
   if (width > MAX_MOVE || height > MAX_MOVE) return false;
+  if (isFreeAround(from, to, tileSize, solidAt)) return true;
   const signX = Math.sign(to.x - from.x);
   const signY = Math.sign(to.y - from.y);
 
@@ -96,9 +152,29 @@ export function canMove(
         (i === 0 && j === 0) ||
         (i > 0 &&
           reached[i - 1] &&
-          canStep(besides, here, tileSize, isSolid)) ||
-        (j > 0 && reached[i] && canStep(above, here, tileSize, isSolid));
+          canStep(besides, here, tileSize, solidAt)) ||
+        (j > 0 && reached[i] && canStep(above, here, tileSize, solidAt));
     }
   }
   return reached[width];
+}
+
+/** The usual case, checked first because it is quick: nothing solid nearby. */
+function isFreeAround(
+  from: Position,
+  to: Position,
+  tileSize: number,
+  solidAt: SolidAt,
+): boolean {
+  const a = area(from);
+  const b = area(to);
+  const lastX = Math.floor(Math.max(a.right, b.right) / tileSize);
+  const lastY = Math.floor(Math.max(a.bottom, b.bottom) / tileSize);
+  const firstX = Math.floor(Math.min(a.left, b.left) / tileSize);
+  for (let y = Math.floor(Math.min(a.top, b.top) / tileSize); y <= lastY; y++) {
+    for (let x = firstX; x <= lastX; x++) {
+      if (solidAt(x, y) !== false) return false;
+    }
+  }
+  return true;
 }

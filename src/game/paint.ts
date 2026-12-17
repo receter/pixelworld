@@ -1,4 +1,4 @@
-import type { Rgba } from "./pixels.ts";
+import { type Rgba, TRANSPARENT } from "./pixels.ts";
 
 // Pure painting operations on square RGBA buffers. Each returns a new buffer.
 // Painting replaces pixels including their alpha; it never blends.
@@ -21,7 +21,6 @@ function setPixel(
   y: number,
   [r, g, b, a]: Rgba,
 ) {
-  if (x < 0 || y < 0 || x >= size || y >= size) return;
   const i = (y * size + x) * 4;
   pixels[i] = r;
   pixels[i + 1] = g;
@@ -34,12 +33,37 @@ function sameColor(a: Rgba, b: Rgba) {
   return a[3] === b[3] && (a[3] === 0 || a.every((v, i) => v === b[i]));
 }
 
-/** Draws a 1px line (Bresenham), so fast strokes don't leave gaps. */
+// How tools change the color of a pixel. The strength goes from 0 to 1.
+
+/** Takes away opacity, so that going over a pixel again erases more of it. */
+export function eraseColor([r, g, b, a]: Rgba, strength: number): Rgba {
+  const alpha = Math.max(0, a - Math.round(strength * 255));
+  return alpha === 0 ? TRANSPARENT : [r, g, b, alpha];
+}
+
+// Rounded away from the old color, so weak strokes add up to black and white.
+
+export function darkenColor([r, g, b, a]: Rgba, strength: number): Rgba {
+  const darken = (v: number) => Math.floor(v * (1 - strength));
+  return [darken(r), darken(g), darken(b), a];
+}
+
+export function lightenColor([r, g, b, a]: Rgba, strength: number): Rgba {
+  const lighten = (v: number) => Math.ceil(v + (255 - v) * strength);
+  return [lighten(r), lighten(g), lighten(b), a];
+}
+
+/**
+ * Changes the pixels on a 1px line (Bresenham), so fast strokes don't leave
+ * gaps. Skips the ones in `done` and adds the others: within one stroke, every
+ * pixel changes only once.
+ */
 export function drawLine(
   pixels: Pixels,
   from: Point,
   to: Point,
-  color: Rgba,
+  change: (color: Rgba) => Rgba,
+  done: Set<number>,
 ): Pixels {
   const next = pixels.slice();
   const size = sizeOf(next);
@@ -50,7 +74,12 @@ export function drawLine(
   const sy = y < to.y ? 1 : -1;
   let err = dx + dy;
   for (;;) {
-    setPixel(next, size, x, y, color);
+    const inside = x >= 0 && y >= 0 && x < size && y < size;
+    const index = y * size + x;
+    if (inside && !done.has(index)) {
+      done.add(index);
+      setPixel(next, size, x, y, change(colorAt(next, { x, y })));
+    }
     if (x === to.x && y === to.y) break;
     const e2 = 2 * err;
     if (e2 >= dy) {

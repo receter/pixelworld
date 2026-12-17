@@ -1,7 +1,8 @@
 import {
   canStep,
-  type IsSolid,
+  type Position,
   RUN_SPEED,
+  type SolidAt,
   WALK_SPEED,
 } from "../../shared/movement.ts";
 import { type Dir, DIR_DELTA } from "../../shared/protocol.ts";
@@ -25,11 +26,12 @@ const isPartOf = (dir: Dir, diagonal: Dir) =>
 
 /**
  * Moves the local player, pixel by pixel and each axis on its own, so they get
- * as close to walls as possible and slide along them.
+ * as close to walls as possible and slide along them. Walking straight at
+ * something round or slanted leads around it.
  */
 export class Walking {
   private readonly client: GameClient;
-  private readonly isSolid: IsSolid;
+  private readonly solidAt: SolidAt;
   /** The direction of the keys, which can differ from where the player looks. */
   private dir: Dir | undefined;
   /** When walking starts, after turning in place. */
@@ -40,10 +42,12 @@ export class Walking {
   /** The parts of a pixel that are left over from the last frame. */
   private restX = 0;
   private restY = 0;
+  /** Which way the player last went around something, -1 or 1. */
+  private evading = 0;
 
   constructor(client: GameClient) {
     this.client = client;
-    this.isSolid = (x, y) => !client.isWalkable(x, y);
+    this.solidAt = (x, y) => client.solidAt(x, y);
   }
 
   update(
@@ -58,6 +62,7 @@ export class Walking {
       this.sync(now);
       this.restX = 0;
       this.restY = 0;
+      this.evading = 0;
       if (dir && !this.dir) {
         const turning =
           dir !== me.dir && now - this.movedAt > STOP_GRACE_MS ? TURN_MS : 0;
@@ -113,9 +118,31 @@ export class Walking {
   }
 
   private step(me: Walker, dx: number, dy: number) {
-    const to = { x: me.x + dx, y: me.y + dy };
-    if (!canStep(me, to, this.client.tileSize, this.isSolid)) return;
-    me.x = to.x;
-    me.y = to.y;
+    const ahead = { x: me.x + dx, y: me.y + dy };
+    if (this.canStep(me, ahead)) {
+      me.x = ahead.x;
+      me.y = ahead.y;
+    } else if (this.dir && !isDiagonal(this.dir)) {
+      this.evade(me, dx, dy);
+    }
+  }
+
+  /** Goes one pixel to the side if the way ahead is free from there. */
+  private evade(me: Walker, dx: number, dy: number) {
+    for (const side of [this.evading || 1, -(this.evading || 1)]) {
+      const beside = { x: me.x + dy * side, y: me.y + dx * side };
+      const ahead = { x: beside.x + dx, y: beside.y + dy };
+      if (!this.canStep(me, beside) || !this.canStep(beside, ahead)) continue;
+      // Going back to the other side is a change of direction for the server.
+      if (this.evading === -side) this.client.syncPlayer();
+      this.evading = side;
+      me.x = ahead.x;
+      me.y = ahead.y;
+      return;
+    }
+  }
+
+  private canStep(from: Position, to: Position) {
+    return canStep(from, to, this.client.tileSize, this.solidAt);
   }
 }

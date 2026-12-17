@@ -2,12 +2,13 @@ import {
   type InteractionTarget,
   interactionTarget,
 } from "../../shared/interaction.ts";
-import { cellAt } from "../../shared/movement.ts";
+import { cellAt, type Hitbox, solidPart } from "../../shared/movement.ts";
 import {
   type ClientMessage,
   type Dir,
   type ErrorCode,
   type Interaction,
+  type Layer,
   type LibraryItem,
   type PlayerState,
   type ServerMessage,
@@ -16,6 +17,7 @@ import {
   type WorldInfo,
   type WorldText,
 } from "../../shared/protocol.ts";
+import { hitboxToPixels } from "./hitbox.ts";
 import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
 
@@ -29,9 +31,13 @@ export interface Tile {
   y: number;
   pixels: Pixels;
   walkable: boolean;
+  /** Null when the tile is walkable or blocks as a whole. */
+  hitbox: Uint8ClampedArray<ArrayBuffer> | null;
   interaction: Interaction | null;
   top: (TopContent & { canvas: HTMLCanvasElement }) | null;
   canvas: HTMLCanvasElement;
+  /** The hitbox as it is shown in edit mode. */
+  hitboxCanvas: HTMLCanvasElement | null;
 }
 
 /**
@@ -63,13 +69,10 @@ export type Cell = { x: number; y: number };
 
 /** What a cell holds; null is an empty cell. */
 export type TileContent =
-  | (Pick<Tile, "pixels" | "walkable" | "interaction"> & {
+  | (Pick<Tile, "pixels" | "walkable" | "hitbox" | "interaction"> & {
       top: TopContent | null;
     })
   | null;
-
-/** The part of a tile that the editor paints on. */
-export type Layer = "bottom" | "top";
 
 /** Something to tell the player: the text is the message `notice.<code>`. */
 export type Notice =
@@ -86,7 +89,8 @@ export interface UiState {
   mode: Mode;
   selected: Cell | null;
   hovered: Cell | null;
-  /** Kept while going from cell to cell, so a roof can be painted in one go. */
+  /** The one being painted. Kept while going from cell to cell, so a roof can
+   * be painted in one go. */
   layer: Layer;
   /** Whether a new top layer gets hideWhenUnder. Kept for the same reason. */
   newTopHides: boolean;
@@ -403,14 +407,22 @@ export class GameClient {
       case "textHidden":
         this.texts.delete(message.id);
         return;
-      case "libraryAdded":
-        if (message.by === this.me?.id) {
-          this.rememberUse(message.item.id);
-          this.setUi({ library: [message.item, ...this.ui.library] });
+      case "librarySaved": {
+        const { item, by } = message;
+        const { library } = this.ui;
+        const mine = by === this.me?.id;
+        if (mine) this.rememberUse(item.id);
+        if (library.some(({ id }) => id === item.id)) {
+          this.setUi({
+            library: library.map((old) => (old.id === item.id ? item : old)),
+          });
         } else {
-          this.setUi({ library: [...this.ui.library, message.item] });
+          this.setUi({
+            library: mine ? [item, ...library] : [...library, item],
+          });
         }
         return;
+      }
       case "libraryDeleted":
         this.setUi({
           library: this.ui.library.filter((item) => item.id !== message.id),
@@ -521,14 +533,21 @@ export class GameClient {
       this.tiles.delete(key);
       return;
     }
-    const { pixels, walkable, interaction, top } = content;
+    const { pixels, walkable, hitbox, interaction, top } = content;
     const existing = this.tiles.get(key);
     this.tiles.set(key, {
       x,
       y,
       pixels,
       walkable,
+      hitbox,
       interaction,
+      hitboxCanvas:
+        hitbox &&
+        pixelsToCanvas(
+          hitboxToPixels({ walkable, hitbox }, this.tileSize),
+          this.tileSize,
+        ),
       top: top && {
         pixels: top.pixels,
         hideWhenUnder: top.hideWhenUnder,
@@ -548,8 +567,9 @@ export class GameClient {
     return this.tiles.get(tileKey(x, y));
   }
 
-  isWalkable(x: number, y: number): boolean {
-    return this.getTile(x, y)?.walkable === true;
+  /** What blocks players in a cell. */
+  solidAt(x: number, y: number): boolean | Hitbox {
+    return solidPart(this.getTile(x, y));
   }
 
   // Player actions
@@ -666,6 +686,7 @@ export class GameClient {
             y,
             pixels: encodePixels(tile.pixels),
             walkable: tile.walkable,
+            hitbox: tile.hitbox && encodePixels(tile.hitbox),
             interaction: tile.interaction,
             top: encodeTop(tile.top),
           }
@@ -683,14 +704,28 @@ export class GameClient {
     }
   }
 
-  saveToLibrary(name: string, content: NonNullable<TileContent>) {
-    this.send({
-      t: "librarySave",
-      name,
-      pixels: encodePixels(content.pixels),
-      walkable: content.walkable,
-      top: encodeTop(content.top),
-    });
+  /** Saves one layer of a cell, over the library tile `replaces` if given. */
+  saveToLibrary(
+    name: string,
+    layer: Layer,
+    content: NonNullable<TileContent>,
+    replaces: number | null,
+  ) {
+    const { pixels, walkable, hitbox } = content;
+    const top = encodeTop(content.top);
+    if (layer === "bottom") {
+      this.send({
+        t: "librarySave",
+        name,
+        replaces,
+        layer,
+        pixels: encodePixels(pixels),
+        walkable,
+        hitbox: hitbox && encodePixels(hitbox),
+      });
+    } else if (top) {
+      this.send({ t: "librarySave", name, replaces, layer, ...top });
+    }
   }
 
   /** Tells the server that the player painted with a library tile. */
@@ -719,8 +754,8 @@ export class GameClient {
   }
 }
 
-export function decodeTop(top: TopLayer | null): TopContent | null {
-  return top && { ...top, pixels: decodePixels(top.pixels) };
+export function decodeTop({ pixels, hideWhenUnder }: TopLayer): TopContent {
+  return { pixels: decodePixels(pixels), hideWhenUnder };
 }
 
 function encodeTop(top: TopContent | null): TopLayer | null {
@@ -733,12 +768,13 @@ function encodeTop(top: TopContent | null): TopLayer | null {
 }
 
 function decodeTile(tile: TileData): TileContent {
-  const { pixels, walkable, interaction, top } = tile;
+  const { pixels, walkable, hitbox, interaction, top } = tile;
   return {
     pixels: decodePixels(pixels),
     walkable,
+    hitbox: hitbox === null ? null : decodePixels(hitbox),
     interaction,
-    top: decodeTop(top),
+    top: top && decodeTop(top),
   };
 }
 

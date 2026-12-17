@@ -123,9 +123,33 @@
   cursor: default;
 }
 
-.preview {
-  display: block;
-  outline: 2px solid #000;
+.maskOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.maskOption {
+  justify-content: flex-start;
+  padding: 4px 8px;
+}
+
+.maskOption span {
+  outline: 1px solid #000;
+  width: 20px;
+  height: 20px;
+}
+
+.maskOption .blocked {
+  background: rgb(224 60 60);
+}
+
+.maskOption .free {
+  background: var(--see-through);
+}
+
+.maskOption[aria-pressed="true"] {
+  border-color: var(--gold);
 }
 
 .interactionText {
@@ -186,12 +210,7 @@
   width: 64px;
 }
 
-.entryUse:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-
-.entryUse:hover:not(:disabled) {
+.entryUse:hover {
   border-color: var(--line);
   background: var(--panel-raised);
 }
@@ -199,6 +218,7 @@
 .thumb {
   display: block;
   outline: 1px solid #000;
+  background: var(--see-through);
   width: 48px;
   height: 48px;
 }
@@ -242,12 +262,27 @@
 
 .saveRow {
   display: flex;
+  position: relative;
   gap: 6px;
 }
 
 .saveInput {
   flex: 1;
   min-width: 0;
+}
+
+/* Above the button, so it is in view and the button stays under the pointer. */
+.warning {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: 0;
+  margin: 0;
+  border: 2px solid var(--red);
+  background: var(--panel-raised);
+  padding: 8px 10px;
+  color: #ff9b80;
+  font-size: 12px;
 }
 
 /* Footer */

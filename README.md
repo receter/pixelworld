@@ -151,24 +151,35 @@ for a few seconds, or until the player who triggered it presses `Esc`. Mouse
 wheel or `+`/`-` zooms, `T` switches to edit mode.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
-mouse wheel to zoom, `T` or `Esc` to go back to play mode. Unwalkable tiles are
-tinted red.
+mouse wheel to zoom, `T` or `Esc` to go back to play mode. What players can't walk
+on is tinted red.
 
 **Tile editor:** everything you paint appears in the world right away, for
-everyone. Pencil (`B`), eraser (`E`, top layer only), fill (`G`), color picker
-(`I`), right-click or Alt+click to pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo
-and redo, `Esc` to close. The one pixel border around the tile shows the neighbouring tiles, each side dimmed until
-you point at it; colors can be picked from it too. Click a library tile to paint it
-into the cell you're editing; the ones you used last come first. Tick Interactable to
-give the tile a text; in edit mode these tiles have a "!" in their corner.
+everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
+pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. The bottom
+layer also has darken (`K`) and lighten (`L`) for shadows and light, the top layer an
+eraser (`E`). These three have a strength instead of a color, and change every pixel
+once per stroke. The one pixel border around the tile shows the neighbouring tiles,
+each side dimmed until you point at it; colors can be picked from it too. Tick "Shows
+a text" to give the tile a text that players read with `F`; in edit mode these tiles
+have a "!" in their corner.
 
-**Top layer:** every tile can have a second layer that is drawn above players,
-such as a roof or a treetop, and its colors can be partly transparent. It doesn't
-change where players can walk. A covered player still shows as an outline. With
-"Hide when player underneath", the layer disappears for a player standing under it,
-together with all the ones connected to it that have this set too. While you paint
-on the top layer, library tiles only add their own top layer. On the bottom layer
-they paint the whole tile, but keep the roof that is there unless they have one.
+**Top layer:** every tile can have a second layer that is drawn above players, such as
+a roof or a treetop. Erase with less than full strength to make it partly transparent.
+It doesn't change where players can walk. A covered player still shows as an outline.
+With "Hide when player underneath", the layer disappears for a player standing under
+it, together with all the ones connected to it that have this set too. The same ones
+are out of the way while you paint the bottom layer of one of these tiles.
+
+**Hitbox:** a tile that players can't walk on blocks them as a whole. With "Edit
+hitbox" on the bottom layer you can paint which parts of it do, for example only the
+trunk of a tree. The rest can be walked on if the player's feet fit, 12 × 8 pixels.
+
+**Library:** each layer has its own. Click a library tile to paint it into the cell
+you're editing; the ones you used last come first. The other layer stays as it is. On
+the bottom layer, the hitbox and whether players can walk there are saved too. Saving
+under a name that exists overwrites that library tile after a warning; tiles painted
+with it stay the same.
 
 ## How it works
 
@@ -190,6 +201,7 @@ src/
   game/GameView.ts   canvas loop: input, camera, rendering
   game/Walking.ts    moves the local player
   game/sprites.ts    draws the player and its outline from assets/Mage-Red.png
+  game/hitbox.ts     turns hitboxes into pixels to paint, and back
   game/roofs.ts      which top layers are hidden above the player
   game/pixelText.ts  pixel font for text inside the world
   game/interactionArt.ts  speech bubble and interaction indicator

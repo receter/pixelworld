@@ -5,8 +5,10 @@ import {
   canMove,
   cellAt,
   cellCenter,
-  type IsSolid,
+  type Hitbox,
+  hitboxLength,
   RUN_SPEED,
+  type SolidAt,
 } from "../shared/movement.ts";
 import {
   type ClientMessage,
@@ -15,6 +17,7 @@ import {
   type Interaction,
   isDir,
   isOrigin,
+  type LibraryContent,
   MAX_COORD,
   MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
@@ -26,15 +29,15 @@ import {
   type WorldText,
 } from "../shared/protocol.ts";
 import { isSameSecret, newSessionToken, verifyPassword } from "./auth.ts";
-import type { Store, UserRow, WorldRow } from "./db.ts";
+import type { Store, StoredLibraryContent, UserRow, WorldRow } from "./db.ts";
 import type { GoogleAuth } from "./google.ts";
 
 const AUTH_TIMEOUT_MS = 60_000;
 const MAX_FAILED_LOGINS = 5;
 // Movement token bucket in world pixels: short bursts are fine (network jitter),
-// sustained speed is capped a bit above running.
+// sustained speed is capped a bit above running around slanted things.
 const MOVE_BURST = RUN_SPEED;
-const MOVE_REFILL_PER_MS = (RUN_SPEED * 1.25) / 1000;
+const MOVE_REFILL_PER_MS = (RUN_SPEED * 1.5) / 1000;
 /** Players move many times per second, so positions aren't saved every time. */
 const SAVE_POSITION_MS = 5000;
 // Texts stay long enough to read: a base time plus some for every character.
@@ -499,6 +502,8 @@ export class GameServer {
       distance <= client.moveBudget &&
       canMove(player, to, room.world.tile_size, this.solidCells(room));
 
+    // Refused moves count too, because checking them takes time as well.
+    if (distance <= client.moveBudget) client.moveBudget -= distance;
     if (!valid) {
       send(client, {
         t: "position",
@@ -509,7 +514,6 @@ export class GameServer {
       return;
     }
 
-    client.moveBudget -= distance;
     Object.assign(player, to, { dir });
     if (now - client.positionSavedAt > SAVE_POSITION_MS) {
       this.savePosition(client);
@@ -518,13 +522,13 @@ export class GameServer {
   }
 
   /** Checking one move looks at the same few cells again and again. */
-  private solidCells(room: Room): IsSolid {
-    const known = new Map<string, boolean>();
+  private solidCells(room: Room): SolidAt {
+    const known = new Map<string, boolean | Hitbox>();
     return (x, y) => {
       const key = `${x},${y}`;
       let solid = known.get(key);
       if (solid === undefined) {
-        solid = !this.store.isWalkable(room.world.id, x, y);
+        solid = this.store.solidAt(room.world.id, x, y);
         known.set(key, solid);
       }
       return solid;
@@ -562,6 +566,15 @@ export class GameServer {
     return bytes.length === expected ? bytes : undefined;
   }
 
+  /** Returns undefined when the value isn't a valid hitbox (or null). */
+  private parseHitbox(room: Room, value: unknown): Buffer | null | undefined {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== "string") return undefined;
+    const bytes = Buffer.from(value, "base64");
+    const expected = hitboxLength(room.world.tile_size);
+    return bytes.length === expected ? bytes : undefined;
+  }
+
   /** Returns undefined when the value isn't a valid top layer (or null). */
   private parseTop(
     room: Room,
@@ -583,21 +596,24 @@ export class GameServer {
     const pixels = this.decodePixels(room, message.pixels);
     const interaction = parseInteraction(message.interaction);
     const top = this.parseTop(room, message.top);
+    const drawn = this.parseHitbox(room, message.hitbox);
     if (
       !isCoord(x) ||
       !isCoord(y) ||
       !pixels ||
       interaction === undefined ||
-      top === undefined
+      top === undefined ||
+      drawn === undefined
     ) {
       send(client, { t: "error", error: "invalidTile" });
       return;
     }
     // The origin is the spawn point, so it must stay walkable.
     const walkable = isOrigin(x, y) ? true : message.walkable === true;
+    const hitbox = walkable ? null : drawn;
     this.store.upsertTile(
       room.world.id,
-      { x, y, pixels, walkable, interaction, top },
+      { x, y, pixels, walkable, hitbox, interaction, top },
       client.user!.id,
     );
     room.broadcast({
@@ -607,6 +623,7 @@ export class GameServer {
         y,
         pixels: pixels.toString("base64"),
         walkable,
+        hitbox: hitbox && hitbox.toString("base64"),
         interaction,
         top: top && { ...top, pixels: top.pixels.toString("base64") },
       },
@@ -628,34 +645,49 @@ export class GameServer {
     room.broadcast({ t: "tileCleared", x, y, by: client.user!.id });
   }
 
+  private parseLibraryContent(
+    room: Room,
+    message: LibraryContent,
+  ): StoredLibraryContent | null {
+    if (message.layer === "top") {
+      const top = this.parseTop(room, message);
+      return top ? { layer: "top", ...top } : null;
+    }
+    const pixels = this.decodePixels(room, message.pixels);
+    const hitbox = this.parseHitbox(room, message.hitbox);
+    if (message.layer !== "bottom" || !pixels || hitbox === undefined) {
+      return null;
+    }
+    const walkable = message.walkable === true;
+    return {
+      layer: "bottom",
+      pixels,
+      walkable,
+      hitbox: walkable ? null : hitbox,
+    };
+  }
+
   private librarySave(
     client: Client,
     message: Extract<ClientMessage, { t: "librarySave" }>,
   ) {
     const room = client.room!;
     const name = typeof message.name === "string" ? message.name.trim() : "";
-    const pixels = this.decodePixels(room, message.pixels);
-    const top = this.parseTop(room, message.top);
-    if (
-      !name ||
-      name.length > MAX_LIBRARY_NAME ||
-      !pixels ||
-      top === undefined
-    ) {
+    const content = this.parseLibraryContent(room, message);
+    if (!name || name.length > MAX_LIBRARY_NAME || !content) {
       send(client, { t: "error", error: "invalidLibraryTile" });
       return;
     }
-    const item = this.store.addLibraryItem(
+    const item = this.store.saveLibraryItem(
       room.world.id,
       name,
-      pixels,
-      message.walkable === true,
-      top,
+      content,
       client.user!.id,
+      Number.isInteger(message.replaces) ? message.replaces : null,
     );
-    // Saving counts as using, so the new tile comes first for its creator.
+    // Saving counts as using, so the tile comes first for this player.
     this.store.useLibraryItem(room.world.id, item.id, client.user!.id);
-    room.broadcast({ t: "libraryAdded", item, by: client.user!.id });
+    room.broadcast({ t: "librarySaved", item, by: client.user!.id });
   }
 
   private libraryUse(client: Client, id: unknown) {

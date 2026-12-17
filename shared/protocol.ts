@@ -63,6 +63,10 @@ export interface TileData {
   /** Base64 of tileSize * tileSize RGBA bytes, row by row. */
   pixels: string;
   walkable: boolean;
+  /**
+   * Base64 of a Hitbox. Null when the tile is walkable or blocks as a whole.
+   */
+  hitbox: string | null;
   /** Null when the tile isn't interactable. */
   interaction: Interaction | null;
   top: TopLayer | null;
@@ -78,14 +82,19 @@ export interface WorldText {
   by: number;
 }
 
-export interface LibraryItem {
+/** The layers of a tile that can be painted. */
+export type Layer = "bottom" | "top";
+
+/** What a library tile holds: one layer, with everything that belongs to it. */
+export type LibraryContent =
+  | ({ layer: "bottom" } & Pick<TileData, "pixels" | "walkable" | "hitbox">)
+  | ({ layer: "top" } & TopLayer);
+
+export type LibraryItem = LibraryContent & {
   id: number;
   name: string;
-  pixels: string;
-  walkable: boolean;
-  top: TopLayer | null;
   createdBy: string | null;
-}
+};
 
 export interface PlayerState {
   id: number;
@@ -119,17 +128,20 @@ export type ClientMessage =
       y: number;
       pixels: string;
       walkable: boolean;
+      hitbox: string | null;
       interaction: Interaction | null;
       top: TopLayer | null;
     }
   | { t: "clearTile"; x: number; y: number }
-  | {
+  /**
+   * Adds a library tile, or overwrites the one with the id `replaces` if it
+   * still exists and has the same name and layer.
+   */
+  | ({
       t: "librarySave";
       name: string;
-      pixels: string;
-      walkable: boolean;
-      top: TopLayer | null;
-    }
+      replaces: number | null;
+    } & LibraryContent)
   /** Puts a library tile first in this player's own order. */
   | { t: "libraryUse"; id: number }
   | { t: "libraryDelete"; id: number };
@@ -185,7 +197,8 @@ export type ServerMessage =
   | { t: "position"; x: number; y: number; dir: Dir }
   | { t: "textShown"; text: WorldText }
   | { t: "textHidden"; id: number }
-  | { t: "libraryAdded"; item: LibraryItem; by: number }
+  /** A new library tile, or a new version of one. */
+  | { t: "librarySaved"; item: LibraryItem; by: number }
   | { t: "libraryDeleted"; id: number }
   | { t: "error"; error: ErrorCode }
   | { t: "kicked"; error: ErrorCode };

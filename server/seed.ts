@@ -27,6 +27,7 @@ export function seed(store: Store) {
         ...ORIGIN,
         pixels: grassPixels(world.tile_size),
         walkable: true,
+        hitbox: null,
         interaction: null,
         top: null,
       },

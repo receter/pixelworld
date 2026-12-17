@@ -41,8 +41,7 @@ const PALETTE = [
 
 export function ColorPicker({ tools }: { tools: PaintTools }) {
   const { formatMessage: t } = useIntl();
-  const { color, opacity, recent, transparency, chooseColor } = tools;
-  const shownOpacity = transparency ? opacity : 100;
+  const { color, recent, chooseColor } = tools;
 
   return (
     <section className={styles.section}>
@@ -54,7 +53,7 @@ export function ColorPicker({ tools }: { tools: PaintTools }) {
           className={styles.currentSwatch}
           title={t({ id: "editor.anyColor" })}
         >
-          <span style={{ background: color, opacity: shownOpacity / 100 }} />
+          <span style={{ background: color }} />
           <input
             type="color"
             value={color}
@@ -65,22 +64,6 @@ export function ColorPicker({ tools }: { tools: PaintTools }) {
         </label>
         <code>{color}</code>
       </div>
-      {transparency && (
-        <label className={styles.opacity}>
-          <span>
-            <FormattedMessage id="editor.opacity" />
-            <output>{opacity}%</output>
-          </span>
-          <input
-            type="range"
-            min={5}
-            max={100}
-            step={5}
-            value={opacity}
-            onChange={(e) => tools.setOpacity(Number(e.target.value))}
-          />
-        </label>
-      )}
       <Swatches colors={PALETTE} current={color} onPick={chooseColor} />
       {recent.length > 0 && (
         <>

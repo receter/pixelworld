@@ -80,7 +80,7 @@ export class GameView {
   /** Used to cut a character's outline to the part under a top layer. */
   private readonly mask: CanvasRenderingContext2D;
   private readonly client: GameClient;
-  /** The result of hiddenRoof, and what it was computed for. */
+  /** The result of hiddenTops, and what it was computed for. */
   private roof = { hidden: new Set<string>(), for: "" };
   private frame = 0;
   private lastTime = performance.now();
@@ -556,20 +556,27 @@ export class GameView {
     screen.drawImage(scene.canvas, 0, 0, width * zoom, height * zoom);
   }
 
-  /** The cells whose top layer isn't drawn, see hiddenRoof. */
+  /**
+   * The cells whose top layer isn't drawn: what hiddenRoof returns for the
+   * player and, while painting a bottom layer, for that cell. That cell's own
+   * top layer is always in the way.
+   */
   private hiddenTops(): Set<string> {
-    const { me, tiles } = this.client;
-    const { layer, mode, selected, tilesVersion } = this.client.getSnapshot();
-    const cell = me && cellAt(me, this.client.tileSize);
+    const { me, tiles, tileSize } = this.client;
+    const { layer, selected, tilesVersion } = this.client.getSnapshot();
+    const cells: Cell[] = [];
     // While painting a roof it has to be visible, even from inside the house.
-    const paintingTop = mode === "edit" && selected && layer === "top";
-    const key =
-      cell && !paintingTop ? `${tilesVersion} ${tileKey(cell.x, cell.y)}` : "";
+    if (me && !(selected && layer === "top")) cells.push(cellAt(me, tileSize));
+    const painted = layer === "bottom" ? selected : null;
+    if (painted) cells.push(painted);
+
+    const key = [tilesVersion, ...cells.map((c) => tileKey(c.x, c.y))].join(
+      " ",
+    );
     if (this.roof.for !== key) {
-      this.roof = {
-        hidden: cell && key ? hiddenRoof(tiles, cell) : new Set(),
-        for: key,
-      };
+      const hidden = new Set(cells.flatMap((c) => [...hiddenRoof(tiles, c)]));
+      if (painted) hidden.add(tileKey(painted.x, painted.y));
+      this.roof = { hidden, for: key };
     }
     return this.roof.hidden;
   }
@@ -608,7 +615,8 @@ export class GameView {
   private drawEditMarks(tile: Tile, ox: number, oy: number, ts: number) {
     const sx = ox + tile.x * ts;
     const sy = oy + tile.y * ts;
-    if (!tile.walkable) this.drawBlocked(sx, sy, ts);
+    if (tile.hitboxCanvas) this.scene.drawImage(tile.hitboxCanvas, sx, sy);
+    else if (!tile.walkable) this.drawBlocked(sx, sy, ts);
     if (tile.interaction) drawLabel(this.scene, "!", sx + ts - 3, sy + 8);
   }
 

@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { type Hitbox, solidPart } from "../shared/movement.ts";
 import type {
   Dir,
   Interaction,
+  Layer,
   LibraryItem,
   TileData,
   TopLayer,
@@ -43,6 +45,7 @@ CREATE TABLE IF NOT EXISTS tiles (
   updated_at  INTEGER NOT NULL,
   top_pixels  BLOB,
   top_hide    INTEGER,
+  hitbox      BLOB,
   PRIMARY KEY (world_id, x, y)
 );
 
@@ -54,8 +57,9 @@ CREATE TABLE IF NOT EXISTS library (
   walkable   INTEGER NOT NULL,
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at INTEGER NOT NULL,
-  top_pixels BLOB,
-  top_hide   INTEGER
+  top_hide   INTEGER,
+  hitbox     BLOB,
+  layer      TEXT    NOT NULL DEFAULT 'bottom'
 );
 
 CREATE TABLE IF NOT EXISTS library_uses (
@@ -83,7 +87,7 @@ export const DB_FILE =
 
 const USER_COLUMNS = "id, name, password_hash, google_id, blocked_at";
 const LIBRARY_COLUMNS =
-  "l.id, l.name, l.pixels, l.walkable, l.top_pixels, l.top_hide, u.name AS created_by_name";
+  "l.id, l.name, l.layer, l.pixels, l.walkable, l.hitbox, l.top_hide, u.name AS created_by_name";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface UserRow {
@@ -113,9 +117,15 @@ export interface StoredTile {
   y: number;
   pixels: Uint8Array;
   walkable: boolean;
+  hitbox: Uint8Array | null;
   interaction: Interaction | null;
   top: StoredTop | null;
 }
+
+/** What a library tile holds, with its pixels as bytes. See LibraryContent. */
+export type StoredLibraryContent =
+  | ({ layer: "bottom" } & Pick<StoredTile, "pixels" | "walkable" | "hitbox">)
+  | ({ layer: "top" } & StoredTop);
 
 /** Both are null when there is no top layer. */
 interface TopColumns {
@@ -128,15 +138,20 @@ interface TileRow extends TopColumns {
   y: number;
   pixels: Uint8Array;
   walkable: number;
+  hitbox: Uint8Array | null;
   /** JSON of an Interaction. */
   interaction: string | null;
 }
 
-interface LibraryRow extends TopColumns {
+interface LibraryRow {
   id: number;
   name: string;
+  layer: Layer;
   pixels: Uint8Array;
+  /** Walkable and hitbox are only used on the bottom layer, top_hide on the top. */
   walkable: number;
+  hitbox: Uint8Array | null;
+  top_hide: number | null;
   created_by_name: string | null;
 }
 
@@ -170,10 +185,13 @@ export class Store {
     );
     this.db.exec(SCHEMA);
     this.addMissingColumn("tiles", "interaction", "TEXT");
+    this.addMissingColumn("tiles", "top_pixels", "BLOB");
     for (const table of ["tiles", "library"]) {
-      this.addMissingColumn(table, "top_pixels", "BLOB");
       this.addMissingColumn(table, "top_hide", "INTEGER");
+      this.addMissingColumn(table, "hitbox", "BLOB");
     }
+    this.addMissingColumn("library", "layer", "TEXT NOT NULL DEFAULT 'bottom'");
+    this.splitLibraryTiles();
     this.addMissingColumn("positions", "pixel_x", "INTEGER");
     this.addMissingColumn("positions", "pixel_y", "INTEGER");
     this.addMissingColumn("users", "google_id", "TEXT");
@@ -183,14 +201,34 @@ export class Store {
     );
   }
 
+  private hasColumn(table: string, column: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?")
+        .get(table, column) !== undefined
+    );
+  }
+
   /** CREATE TABLE IF NOT EXISTS leaves older databases without newer columns. */
   private addMissingColumn(table: string, column: string, type: string) {
-    const exists = this.db
-      .prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?")
-      .get(table, column);
-    if (!exists) {
+    if (!this.hasColumn(table, column)) {
       this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
+  }
+
+  /** Library tiles used to hold both layers. Makes two tiles out of those. */
+  private splitLibraryTiles() {
+    if (!this.hasColumn("library", "top_pixels")) return;
+    this.db.exec(`
+      BEGIN;
+      INSERT INTO library
+        (world_id, name, layer, pixels, walkable, top_hide, created_by, created_at)
+      SELECT world_id, name, 'top', top_pixels, 1, top_hide, created_by, created_at
+        FROM library WHERE top_pixels IS NOT NULL;
+      UPDATE library SET top_hide = NULL WHERE layer = 'bottom';
+      ALTER TABLE library DROP COLUMN top_pixels;
+      COMMIT;
+    `);
   }
 
   close() {
@@ -312,7 +350,7 @@ export class Store {
   listTiles(worldId: number): TileData[] {
     const rows = this.db
       .prepare(
-        `SELECT x, y, pixels, walkable, interaction, top_pixels, top_hide
+        `SELECT x, y, pixels, walkable, hitbox, interaction, top_pixels, top_hide
          FROM tiles WHERE world_id = ?`,
       )
       .all(worldId) as unknown as TileRow[];
@@ -321,18 +359,22 @@ export class Store {
       y: row.y,
       pixels: toBase64(row.pixels),
       walkable: row.walkable === 1,
+      hitbox: row.hitbox && toBase64(row.hitbox),
       interaction: parseInteraction(row.interaction),
       top: topFromRow(row),
     }));
   }
 
-  isWalkable(worldId: number, x: number, y: number): boolean {
+  /** What blocks players in a cell. */
+  solidAt(worldId: number, x: number, y: number): boolean | Hitbox {
     const row = this.db
       .prepare(
-        "SELECT walkable FROM tiles WHERE world_id = ? AND x = ? AND y = ?",
+        "SELECT walkable, hitbox FROM tiles WHERE world_id = ? AND x = ? AND y = ?",
       )
-      .get(worldId, x, y) as { walkable: number } | undefined;
-    return row?.walkable === 1;
+      .get(worldId, x, y) as Pick<TileRow, "walkable" | "hitbox"> | undefined;
+    return solidPart(
+      row && { walkable: row.walkable === 1, hitbox: row.hitbox },
+    );
   }
 
   /** The rules of a tile, without its pixels. */
@@ -352,16 +394,17 @@ export class Store {
   }
 
   upsertTile(worldId: number, tile: StoredTile, userId: number | null) {
-    const { x, y, pixels, walkable, interaction, top } = tile;
+    const { x, y, pixels, walkable, hitbox, interaction, top } = tile;
     this.db
       .prepare(
         `INSERT INTO tiles
-           (world_id, x, y, pixels, walkable, interaction, top_pixels, top_hide,
-            updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (world_id, x, y, pixels, walkable, hitbox, interaction, top_pixels,
+            top_hide, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (world_id, x, y) DO UPDATE SET
            pixels = excluded.pixels,
            walkable = excluded.walkable,
+           hitbox = excluded.hitbox,
            interaction = excluded.interaction,
            top_pixels = excluded.top_pixels,
            top_hide = excluded.top_hide,
@@ -374,6 +417,7 @@ export class Store {
         y,
         pixels,
         walkable ? 1 : 0,
+        hitbox,
         interaction && JSON.stringify(interaction),
         ...topColumns(top),
         userId,
@@ -413,37 +457,53 @@ export class Store {
     return rows.map(libraryItemFromRow);
   }
 
-  addLibraryItem(
+  /**
+   * Overwrites the tile with the id `replaces` if it has this name and layer.
+   * Otherwise adds a new one.
+   */
+  saveLibraryItem(
     worldId: number,
     name: string,
-    pixels: Uint8Array,
-    walkable: boolean,
-    top: StoredTop | null,
+    content: StoredLibraryContent,
     userId: number,
+    replaces: number | null,
   ): LibraryItem {
-    const result = this.db
+    const { layer, pixels } = content;
+    const bottom = content.layer === "bottom" ? content : null;
+    const top = content.layer === "top" ? content : null;
+    const values = [
+      pixels,
+      bottom?.walkable === false ? 0 : 1,
+      bottom?.hitbox ?? null,
+      top && (top.hideWhenUnder ? 1 : 0),
+      userId,
+      Date.now(),
+    ];
+    const updated = this.db
       .prepare(
-        `INSERT INTO library
-           (world_id, name, pixels, walkable, top_pixels, top_hide,
-            created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `UPDATE library SET pixels = ?, walkable = ?, hitbox = ?, top_hide = ?,
+           created_by = ?, created_at = ?
+         WHERE id = ? AND world_id = ? AND name = ? AND layer = ?`,
       )
-      .run(
-        worldId,
-        name,
-        pixels,
-        walkable ? 1 : 0,
-        ...topColumns(top),
-        userId,
-        Date.now(),
-      );
+      .run(...values, replaces, worldId, name, layer);
+    let id: number | bigint | null = replaces;
+    if (Number(updated.changes) === 0) {
+      id = this.db
+        .prepare(
+          `INSERT INTO library
+             (pixels, walkable, hitbox, top_hide, created_by, created_at,
+              world_id, name, layer)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(...values, worldId, name, layer).lastInsertRowid;
+    }
     const row = this.db
       .prepare(
         `SELECT ${LIBRARY_COLUMNS}
          FROM library l LEFT JOIN users u ON u.id = l.created_by
          WHERE l.id = ?`,
       )
-      .get(result.lastInsertRowid) as unknown as LibraryRow;
+      .get(id) as unknown as LibraryRow;
     return libraryItemFromRow(row);
   }
 
@@ -511,12 +571,19 @@ function topColumns(
 }
 
 function libraryItemFromRow(row: LibraryRow): LibraryItem {
-  return {
+  const item = {
     id: row.id,
     name: row.name,
     pixels: toBase64(row.pixels),
-    walkable: row.walkable === 1,
-    top: topFromRow(row),
     createdBy: row.created_by_name,
+  };
+  if (row.layer === "top") {
+    return { ...item, layer: "top", hideWhenUnder: row.top_hide === 1 };
+  }
+  return {
+    ...item,
+    layer: "bottom",
+    walkable: row.walkable === 1,
+    hitbox: row.hitbox && toBase64(row.hitbox),
   };
 }

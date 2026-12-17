@@ -46,15 +46,17 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 **Canvas.** `GameView` runs the game loop: input, camera and drawing.
 
-**Movement.** Players are at whole world pixels, everything else (tiles, texts, interaction targets) at cells; `cellAt` converts. A player's position is the center of their hitbox, around the feet. `Walking` moves the local player immediately, one pixel and one axis at a time, and reports the position every 50 ms and before every change of direction. The server relies on that: `canMove` accepts a move only if a way exists that never goes back, and answers others with a `position` message. Both sides use the rules in `shared/movement.ts`, so change collisions only there. Positions are saved every few seconds and when a player leaves, not on every move.
+**Movement.** Players are at whole world pixels, everything else (tiles, texts, interaction targets) at cells; `cellAt` converts. A player's position is the center of their hitbox, around the feet. `Walking` moves the local player immediately, one pixel and one axis at a time, and reports the position every 50 ms and before every change of direction. The server relies on that: `canMove` accepts a move only if a way exists that never goes back, and answers others with a `position` message. Both sides use the rules in `shared/movement.ts`, so change collisions only there. Anything that makes `Walking` turn back within one report has to call `syncPlayer` first, like `evade` does. Positions are saved every few seconds and when a player leaves, not on every move.
 
 **Live editing.** The tile editor has no draft: `GameClient.editTile` changes the local tile immediately and sends it, throttled per cell. The server broadcasts edits to everyone including the sender, with `by` set to the editor's player id. Until our own edit has come back, changes to that cell by others are ignored, because the server applies ours last. This keeps all clients on the same final tile, and edits not confirmed before a connection drop are sent again after reconnecting.
 
 **Interactions.** A tile's `interaction` is null or an object with a `kind` (only `text` so far), stored as JSON. `interactionTarget` in `shared/interaction.ts` holds the rules for what a player can interact with; the client uses it for the indicator and the server to act, so `interact` messages carry no target. Texts in the world belong to the server: it alone starts and ends them (`Room.showText`, `hideTexts`), so clients never run their own timers for them.
 
-**Drawing order.** Bottom layers, players, top layers, the outlines of covered players, then edit marks, names, the interaction indicator and texts. Anything that can be under a roof is drawn before the top layers. `hiddenRoof` in `src/game/roofs.ts` decides which top layers are left out; that depends on the own player only and never affects the server.
+**Drawing order.** Bottom layers, players, top layers, the outlines of covered players, then edit marks, names, the interaction indicator and texts. Anything that can be under a roof is drawn before the top layers. `hiddenRoof` in `src/game/roofs.ts` decides which top layers are left out; that depends on the own player, and on the cell whose bottom layer is being painted, and never affects the server.
 
-**Painting.** `PaintCanvas`, `ColorPicker` and `usePaintTools` in `src/ui/` know nothing about tiles, so other editors can use them. Painting replaces pixels including their alpha, it never blends. Bottom layers are always opaque.
+**Painting.** `PaintCanvas`, `ToolOptions`, `ColorPicker` and `usePaintTools` in `src/ui/` know nothing about tiles, so other editors can use them. Colors are always opaque and replace what is there; only the eraser makes pixels (partly) transparent. Tools with a strength change a pixel only once per stroke. Bottom layers are always opaque.
+
+**Library.** A library tile holds one layer (`LibraryContent`), and using it never changes the other one. The hitbox belongs to the bottom layer.
 
 **One resolution.** Everything inside the world is drawn in world pixels (the pixels of that world's tiles, whose size differs per world) at whole positions into a small scene canvas, which is then scaled up once. Never draw directly to the screen canvas, use smooth shapes or `fillText`, or scale sprites to the tile size. Text inside the world goes through `pixelText.ts`.
 
@@ -62,5 +64,6 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 - A cell without a tile is empty, black and not walkable.
 - The origin tile (0, 0) is the spawn point: it can't be removed and is always walkable.
+- A tile's `hitbox` (one bit per pixel) is only set when it isn't walkable and blocks only partly. Use `solidPart` to find out what blocks in a cell, not `walkable`, which also decides how a tile is interacted with.
 - The top layer is only for looks: it never changes walking or interactions.
 - Tile pixels are RGBA, base64 in messages and blobs in the database. Their length depends on the world's tile size, as do library tiles, so the library belongs to one world.

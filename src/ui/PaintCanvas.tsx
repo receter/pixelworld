@@ -77,9 +77,10 @@ export function PaintCanvas({
   history,
 }: Props) {
   const { formatMessage: t } = useIntl();
-  const { tool, paint } = tools;
+  const { tool } = tools;
   const [hover, setHover] = useState<Point | null>(null);
-  const stroke = useRef<Point | null>(null);
+  /** The stroke being painted: where it is, and the pixels it has changed. */
+  const stroke = useRef<{ at: Point; done: Set<number> } | null>(null);
 
   /** The pixel under the pointer. The border around the tile is at -1 and tileSize. */
   const pointAt = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -97,35 +98,40 @@ export function PaintCanvas({
     event.preventDefault();
     const withTool = event.button === 0 && tool === "picker";
     if (event.button === 2 || event.altKey || withTool) {
+      if (tools.mode === "mask") return;
       tools.pickColor(colorAt(point));
       if (withTool) tools.setTool("pencil");
       return;
     }
     if (event.button !== 0 || !onTile) return;
-    if (blank && tool === "eraser") return;
+    // These only change what is there.
+    if (blank && tools.strengthTool) return;
     tools.rememberColor();
     const before = getPixels();
     if (tool === "fill") {
-      const pixels = floodFill(before, point, paint);
+      const pixels = floodFill(before, point, tools.paint);
       if (pixels !== before || blank) onPaint(pixels, true);
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    stroke.current = point;
-    onPaint(drawLine(before, point, point, paint), true);
+    const done = new Set<number>();
+    stroke.current = { at: point, done };
+    onPaint(drawLine(before, point, point, tools.change, done), true);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const { point, onTile } = pointAt(event);
-    const from = stroke.current;
-    const next = onTile || !from ? point : null;
+    const current = stroke.current;
+    const next = onTile || !current ? point : null;
     setHover((prev) =>
       prev?.x === next?.x && prev?.y === next?.y ? prev : next,
     );
-    if (!from || (from.x === point.x && from.y === point.y)) return;
-    stroke.current = point;
+    if (!current) return;
+    const { at, done } = current;
+    if (at.x === point.x && at.y === point.y) return;
+    current.at = point;
     // The whole stroke is one undo step, made by its first pixel.
-    onPaint(drawLine(getPixels(), from, point, paint), false);
+    onPaint(drawLine(getPixels(), at, point, tools.change, done), false);
   };
 
   const endStroke = () => {

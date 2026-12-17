@@ -8,9 +8,11 @@ import {
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
+import { HITBOX } from "../../shared/movement.ts";
 import {
   type Interaction,
   isOrigin,
+  type Layer,
   type LibraryItem,
   MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
@@ -20,9 +22,13 @@ import {
   type Cell,
   decodeTop,
   type GameClient,
-  type Layer,
   type TileContent,
 } from "../game/GameClient.ts";
+import {
+  BLOCKED_COLOR,
+  hitboxToPixels,
+  pixelsToHitbox,
+} from "../game/hitbox.ts";
 import { colorAt, type Pixels, type Point } from "../game/paint.ts";
 import {
   blankPixels,
@@ -31,15 +37,16 @@ import {
   type Rgba,
   TRANSPARENT,
 } from "../game/pixels.ts";
-import { ColorPicker } from "./ColorPicker.tsx";
 import { PaintCanvas } from "./PaintCanvas.tsx";
 import styles from "./TileEditor.module.css";
+import { ToolOptions } from "./ToolOptions.tsx";
 import ui from "./ui.module.css";
-import { TOOLS, usePaintTools } from "./usePaintTools.ts";
+import { useArmed } from "./useArmed.ts";
+import { type PaintTools, TOOLS, usePaintTools } from "./usePaintTools.ts";
 
 const UNDO_LIMIT = 100;
 const LAYERS: Layer[] = ["bottom", "top"];
-/** How strong the bottom layer shows through while painting the top layer. */
+/** How strong a layer is drawn while painting something else above it. */
 const DIMMED = 0.4;
 
 // Every edit goes straight into the world, so undo steps are whole cells.
@@ -54,14 +61,14 @@ const NO_HISTORY: History = { past: [], future: [] };
 
 /**
  * Fills the canvas with the cell and its neighbors, the cell starting at
- * `offset`: as they look in the world, or as needed to paint one layer.
+ * `offset`, as needed to paint a part of them.
  */
 function drawSurroundings(
   ctx: CanvasRenderingContext2D,
   client: GameClient,
   cell: Cell,
   offset: number,
-  view: "world" | Layer,
+  view: Layer | "hitbox",
 ) {
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -75,7 +82,12 @@ function drawSurroundings(
       ctx.globalAlpha = view === "top" ? DIMMED : 1;
       ctx.drawImage(tile.canvas, x, y);
       ctx.globalAlpha = 1;
-      if (tile.top && view !== "bottom") ctx.drawImage(tile.top.canvas, x, y);
+      if (view === "hitbox") {
+        const pixels = hitboxToPixels(tile, size);
+        ctx.drawImage(pixelsToCanvas(pixels, size), x, y);
+      } else if (tile.top && view === "top") {
+        ctx.drawImage(tile.top.canvas, x, y);
+      }
     }
   }
 }
@@ -126,13 +138,22 @@ export function TileEditor({
   // An empty cell isn't walkable, but usually should be once it is painted.
   const [newTileWalkable, setNewTileWalkable] = useState(true);
   const walkable = origin || (tile?.walkable ?? newTileWalkable);
+  const blocksPartly = !walkable && !!tile?.hitbox;
   const interaction = tile?.interaction ?? null;
   const hideWhenUnder = tile?.top?.hideWhenUnder ?? newTopHides;
   const { formatMessage: t } = useIntl();
   const [history, setHistory] = useState(NO_HISTORY);
-  const tools = usePaintTools(layer === "top");
+  /** The hitbox belongs to the bottom layer and is painted in its place. */
+  const [paintingHitbox, setPaintingHitbox] = useState(false);
+  const tools = usePaintTools(
+    paintingHitbox ? "mask" : layer === "top" ? "transparent" : "opaque",
+    BLOCKED_COLOR,
+  );
   const [libraryName, setLibraryName] = useState("");
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  /** The library tile clicked last. Of several with one name, saving takes it. */
+  const [loadedId, setLoadedId] = useState<number | null>(null);
+  const [confirmOverwrite, setConfirmOverwrite] = useArmed(6000);
+  const [confirmRemove, setConfirmRemove] = useArmed();
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
 
@@ -142,11 +163,16 @@ export function TileEditor({
     setHistory(NO_HISTORY);
   }
 
-  useEffect(() => {
-    if (!confirmRemove) return;
-    const timer = setTimeout(() => setConfirmRemove(false), 3000);
-    return () => clearTimeout(timer);
-  }, [confirmRemove]);
+  // The tile can disappear, by undoing or because of someone else.
+  if (paintingHitbox && !tile) setPaintingHitbox(false);
+
+  const libraryItems = library.filter((item) => item.layer === layer);
+  const sameName = libraryItems.filter(
+    ({ name }) => name === libraryName.trim(),
+  );
+  const overwritten =
+    sameName.find(({ id }) => id === loadedId) ?? sameName.at(0);
+  const canSave = layer === "top" ? !!tile?.top : !!tile;
 
   // Tell the camera how much of the screen the panel covers.
   const panelRef = useRef<HTMLElement>(null);
@@ -172,13 +198,15 @@ export function TileEditor({
     currentContent() ?? {
       pixels: blankPixels(tileSize),
       walkable,
+      hitbox: null,
       interaction: null,
       top: null,
     };
   const currentPixels = () => {
-    const { pixels, top } = contentOrNew();
-    if (layer === "bottom") return pixels;
-    return top?.pixels ?? blankPixels(tileSize, TRANSPARENT);
+    const content = contentOrNew();
+    if (paintingHitbox) return hitboxToPixels(content, tileSize);
+    if (layer === "bottom") return content.pixels;
+    return content.top?.pixels ?? blankPixels(tileSize, TRANSPARENT);
   };
 
   const edit = (content: TileContent, undoStep = true) => {
@@ -214,7 +242,7 @@ export function TileEditor({
   };
 
   const changeWalkable = (next: boolean) => {
-    if (tile) change({ walkable: next });
+    if (tile) change({ walkable: next, hitbox: null });
     else setNewTileWalkable(next);
   };
 
@@ -240,29 +268,39 @@ export function TileEditor({
     client.closeEditor();
   };
 
-  // The interaction stays: it belongs to the place, not to how it looks.
+  // Changes only the layer the library tile holds. The interaction stays: it
+  // belongs to the place, not to how it looks.
   const loadLibraryTile = (item: LibraryItem) => {
-    const top = decodeTop(item.top);
-    if (layer === "top") {
-      // Only the top layer, so a roof can go over what is already there.
-      change({ top });
+    if (item.layer === "top") {
+      change({ top: decodeTop(item) });
     } else {
+      const walkable = origin || item.walkable;
       change({
         pixels: decodePixels(item.pixels),
-        walkable: origin || item.walkable,
-        // A new floor doesn't take the roof away.
-        ...(top && { top }),
+        walkable,
+        hitbox: walkable || !item.hitbox ? null : decodePixels(item.hitbox),
       });
     }
     client.useLibraryTile(item.id);
+    setLoadedId(item.id);
+    changeLibraryName(item.name);
+  };
+
+  const changeLibraryName = (name: string) => {
+    setLibraryName(name);
+    setConfirmOverwrite(false);
   };
 
   const saveToLibrary = (event: FormEvent) => {
     event.preventDefault();
     const name = libraryName.trim();
-    if (!name) return;
-    client.saveToLibrary(name, contentOrNew());
-    setLibraryName("");
+    if (!name || !canSave) return;
+    if (overwritten && !confirmOverwrite) {
+      setConfirmOverwrite(true);
+      return;
+    }
+    client.saveToLibrary(name, layer, contentOrNew(), overwritten?.id ?? null);
+    changeLibraryName("");
   };
 
   // Keyboard shortcuts. Capture phase, so Escape closes the editor before the
@@ -297,6 +335,7 @@ export function TileEditor({
   // Painting
 
   const paint = (pixels: Pixels, undoStep: boolean) => {
+    if (paintingHitbox) return change(pixelsToHitbox(pixels), undoStep);
     if (layer === "bottom") return change({ pixels }, undoStep);
     const hideWhenUnder = currentContent()?.top?.hideWhenUnder ?? newTopHides;
     change({ top: { pixels, hideWhenUnder } }, undoStep);
@@ -316,18 +355,11 @@ export function TileEditor({
     return colorAt(source.pixels, inSource);
   };
 
-  const previewRef = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = previewRef.current!;
-    canvas.width = tileSize * 3;
-    canvas.height = tileSize * 3;
-    drawSurroundings(canvas.getContext("2d")!, client, cell, tileSize, "world");
-  }, [client, cell, tileSize, tilesVersion]);
-
   // Layout
 
   const coordinates = { x: String(cell.x), y: String(cell.y) };
   const gridPx = (tileSize + 2) * cellSize;
+  const view = paintingHitbox ? "hitbox" : layer;
 
   return (
     <aside
@@ -367,7 +399,11 @@ export function TileEditor({
                 key={id}
                 className={`${ui.button} ${ui.tool} ${styles.layer}`}
                 aria-pressed={layer === id}
-                onClick={() => client.setLayer(id)}
+                onClick={() => {
+                  if (id !== layer) changeLibraryName("");
+                  client.setLayer(id);
+                  setPaintingHitbox(false);
+                }}
                 title={t({ id: `editor.${id}LayerHint` })}
               >
                 <FormattedMessage id={`editor.${id}Layer`} />
@@ -382,8 +418,8 @@ export function TileEditor({
             getPixels={currentPixels}
             onPaint={paint}
             colorAt={worldColorAt}
-            draw={(ctx) => drawSurroundings(ctx, client, cell, 1, layer)}
-            version={`${tilesVersion} ${layer}`}
+            draw={(ctx) => drawSurroundings(ctx, client, cell, 1, view)}
+            version={`${tilesVersion} ${view}`}
             history={{
               undo,
               redo,
@@ -392,12 +428,20 @@ export function TileEditor({
             }}
           />
           <p className={styles.hint}>
-            <FormattedMessage id="editor.pickHint" />
+            {paintingHitbox ? (
+              <FormattedMessage id="editor.hitboxHint" values={HITBOX} />
+            ) : (
+              <FormattedMessage id="editor.pickHint" />
+            )}
           </p>
         </div>
 
         <div className={styles.side}>
-          <ColorPicker tools={tools} />
+          {paintingHitbox ? (
+            <HitboxOptions tools={tools} />
+          ) : (
+            <ToolOptions tools={tools} />
+          )}
 
           {layer === "top" ? (
             <section className={styles.section}>
@@ -414,15 +458,11 @@ export function TileEditor({
                   <strong>
                     <FormattedMessage id="editor.hideWhenUnder" />
                   </strong>
-                  <small>
-                    <FormattedMessage
-                      id={
-                        tile?.top
-                          ? "editor.hideWhenUnderShort"
-                          : "editor.hideWhenUnderEmpty"
-                      }
-                    />
-                  </small>
+                  {!tile?.top && (
+                    <small>
+                      <FormattedMessage id="editor.hideWhenUnderEmpty" />
+                    </small>
+                  )}
                 </span>
               </label>
               <button
@@ -438,6 +478,9 @@ export function TileEditor({
               <section className={styles.section}>
                 <label className={styles.toggle}>
                   <input
+                    ref={(input) => {
+                      if (input) input.indeterminate = blocksPartly;
+                    }}
                     type="checkbox"
                     checked={walkable}
                     disabled={origin}
@@ -456,97 +499,101 @@ export function TileEditor({
                               ? "editor.walkableEmpty"
                               : walkable
                                 ? "editor.walkableOn"
-                                : "editor.walkableOff"
+                                : blocksPartly
+                                  ? "editor.walkablePartly"
+                                  : "editor.walkableOff"
                         }
                       />
                     </small>
                   </span>
                 </label>
-              </section>
-
-              <section className={styles.section}>
-                <label className={styles.toggle}>
-                  <input
-                    type="checkbox"
-                    checked={interaction !== null}
-                    disabled={!tile}
-                    onChange={(e) =>
-                      changeInteraction(
-                        e.target.checked ? { kind: "text", text: "" } : null,
-                      )
+                <button
+                  className={`${ui.button} ${ui.tool}`}
+                  aria-pressed={paintingHitbox}
+                  disabled={origin || !tile}
+                  onClick={() => setPaintingHitbox(!paintingHitbox)}
+                  title={t({ id: "editor.editHitboxHint" })}
+                >
+                  <FormattedMessage
+                    id={
+                      paintingHitbox ? "editor.hitboxDone" : "editor.editHitbox"
                     }
                   />
-                  <span>
-                    <strong>
-                      <FormattedMessage id="editor.interactable" />
-                    </strong>
-                    <small>
-                      <FormattedMessage
-                        id={
-                          !tile
-                            ? "editor.interactableEmpty"
-                            : walkable
-                              ? "editor.interactableStanding"
-                              : "editor.interactableFacing"
-                        }
-                      />
-                    </small>
-                  </span>
-                </label>
-                {interaction && (
-                  <textarea
-                    className={`${ui.input} ${styles.interactionText}`}
-                    rows={3}
-                    maxLength={MAX_INTERACTION_TEXT}
-                    placeholder={t({ id: "editor.textPlaceholder" })}
-                    aria-label={t({ id: "editor.textLabel" })}
-                    value={interaction.text}
-                    onFocus={() => (typing.current = false)}
-                    onChange={(e) => {
-                      const next: Interaction = {
-                        kind: "text",
-                        text: e.target.value,
-                      };
-                      changeInteraction(next, !typing.current);
-                      typing.current = true;
-                    }}
-                  />
-                )}
+                </button>
               </section>
+
+              {!paintingHitbox && (
+                <section className={styles.section}>
+                  <label className={styles.toggle}>
+                    <input
+                      type="checkbox"
+                      checked={interaction !== null}
+                      disabled={!tile}
+                      onChange={(e) =>
+                        changeInteraction(
+                          e.target.checked ? { kind: "text", text: "" } : null,
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>
+                        <FormattedMessage id="editor.showsText" />
+                      </strong>
+                      <small>
+                        <FormattedMessage
+                          id={
+                            !tile
+                              ? "editor.paintFirst"
+                              : walkable
+                                ? "editor.showsTextStanding"
+                                : "editor.showsTextFacing"
+                          }
+                        />
+                      </small>
+                    </span>
+                  </label>
+                  {interaction && (
+                    <textarea
+                      className={`${ui.input} ${styles.interactionText}`}
+                      rows={3}
+                      maxLength={MAX_INTERACTION_TEXT}
+                      placeholder={t({ id: "editor.textPlaceholder" })}
+                      aria-label={t({ id: "editor.textLabel" })}
+                      value={interaction.text}
+                      onFocus={() => (typing.current = false)}
+                      onChange={(e) => {
+                        const next: Interaction = {
+                          kind: "text",
+                          text: e.target.value,
+                        };
+                        changeInteraction(next, !typing.current);
+                        typing.current = true;
+                      }}
+                    />
+                  )}
+                </section>
+              )}
             </>
           )}
-
-          <section className={styles.section}>
-            <h3 className={styles.heading}>
-              <FormattedMessage id="editor.preview" />
-            </h3>
-            <canvas
-              ref={previewRef}
-              className={styles.preview}
-              style={{ width: tileSize * 6, height: tileSize * 6 }}
-              aria-label={t({ id: "editor.previewLabel" })}
-            />
-          </section>
         </div>
       </div>
 
       <section className={styles.library}>
         <h3 className={styles.heading}>
-          <FormattedMessage id="editor.library" />{" "}
-          <span className={styles.count}>{library.length}</span>
+          <FormattedMessage id={`editor.${layer}Library`} />{" "}
+          <span className={styles.count}>{libraryItems.length}</span>
         </h3>
-        {library.length === 0 ? (
+        {libraryItems.length === 0 ? (
           <p className={styles.empty}>
             <FormattedMessage id="editor.libraryEmpty" />
           </p>
         ) : (
           <ul className={styles.libraryGrid}>
-            {library.map((item) => (
+            {libraryItems.map((item) => (
               <LibraryEntry
                 key={item.id}
                 item={item}
                 tileSize={tileSize}
-                disabled={layer === "top" && !item.top}
                 onUse={() => loadLibraryTile(item)}
                 onDelete={() => client.deleteFromLibrary(item.id)}
               />
@@ -559,12 +606,29 @@ export function TileEditor({
             placeholder={t({ id: "editor.libraryNamePlaceholder" })}
             maxLength={MAX_LIBRARY_NAME}
             value={libraryName}
-            onChange={(e) => setLibraryName(e.target.value)}
+            onChange={(e) => changeLibraryName(e.target.value)}
             aria-label={t({ id: "editor.libraryNameLabel" })}
           />
-          <button className={ui.button} disabled={!libraryName.trim()}>
-            <FormattedMessage id="editor.librarySave" />
+          <button
+            className={`${ui.button} ${confirmOverwrite ? ui.danger : ""}`}
+            disabled={!libraryName.trim() || !canSave}
+          >
+            <FormattedMessage
+              id={
+                confirmOverwrite
+                  ? "editor.libraryOverwrite"
+                  : "editor.librarySave"
+              }
+            />
           </button>
+          {confirmOverwrite && (
+            <p className={styles.warning} role="alert">
+              <FormattedMessage
+                id="editor.libraryOverwriteHint"
+                values={{ name: libraryName.trim() }}
+              />
+            </p>
+          )}
         </form>
       </section>
 
@@ -590,51 +654,65 @@ export function TileEditor({
   );
 }
 
+/** A hitbox has no colors: pixels block players or they don't. */
+function HitboxOptions({ tools }: { tools: PaintTools }) {
+  return (
+    <section className={styles.section}>
+      <h3 className={styles.heading}>
+        <FormattedMessage id="editor.hitbox" />
+      </h3>
+      <div className={styles.maskOptions} role="group">
+        {[true, false].map((on) => (
+          <button
+            key={String(on)}
+            className={`${ui.button} ${styles.maskOption}`}
+            aria-pressed={tools.maskOn === on}
+            onClick={() => tools.setMaskOn(on)}
+          >
+            <span className={on ? styles.blocked : styles.free} />
+            <FormattedMessage
+              id={on ? "editor.hitboxBlocked" : "editor.hitboxFree"}
+            />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function LibraryEntry({
   item,
   tileSize,
-  disabled,
   onUse,
   onDelete,
 }: {
   item: LibraryItem;
   tileSize: number;
-  disabled: boolean;
   onUse: () => void;
   onDelete: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { formatMessage: t } = useIntl();
   const { name } = item;
-  const hint = [
-    t({ id: disabled ? "library.noTop" : "library.use" }, { name }),
+  const title = [
+    t({ id: "library.use" }, { name }),
     item.createdBy && t({ id: "library.by" }, { name: item.createdBy }),
-    !item.walkable && t({ id: "library.notWalkable" }),
+    item.layer === "bottom" &&
+      !item.walkable &&
+      t({ id: "library.notWalkable" }),
   ];
-  const [armed, setArmed] = useState(false);
+  const [armed, setArmed] = useArmed();
 
   useEffect(() => {
-    const canvas = ref.current!;
-    pixelsToCanvas(decodePixels(item.pixels), tileSize, canvas);
-    const top = decodeTop(item.top);
-    if (!top) return;
-    const topCanvas = pixelsToCanvas(top.pixels, tileSize);
-    canvas.getContext("2d")!.drawImage(topCanvas, 0, 0);
+    pixelsToCanvas(decodePixels(item.pixels), tileSize, ref.current!);
   }, [item, tileSize]);
-
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 3000);
-    return () => clearTimeout(timer);
-  }, [armed]);
 
   return (
     <li className={styles.entry}>
       <button
         className={styles.entryUse}
         onClick={onUse}
-        disabled={disabled}
-        title={hint.filter(Boolean).join(" · ")}
+        title={title.filter(Boolean).join(" · ")}
       >
         <canvas ref={ref} className={styles.thumb} />
         <span className={styles.entryName}>{name}</span>

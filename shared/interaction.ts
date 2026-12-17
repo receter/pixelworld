@@ -30,7 +30,8 @@ function facedCells(cell: { x: number; y: number }, dir: Dir) {
  *
  * A tile you can't walk on is used by facing it from the cell next to it, a
  * walkable one by standing on it. The one being faced wins when both are
- * possible. A player stands on the cell that the center of their hitbox is in.
+ * possible. A player stands on the cell that the center of their hitbox is in;
+ * with a drawn hitbox that can be one that isn't walkable, which then counts too.
  */
 export function interactionTarget(
   player: { x: number; y: number; dir: Dir },
@@ -45,7 +46,7 @@ export function interactionTarget(
     }
   }
   const standing = tileAt(cell.x, cell.y);
-  if (standing?.interaction && standing.walkable) {
+  if (standing?.interaction) {
     return { ...cell, interaction: standing.interaction };
   }
   return null;

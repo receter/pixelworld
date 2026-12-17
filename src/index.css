@@ -10,6 +10,9 @@
   --gold: #f6c445;
   --red: #e0603a;
   --hard-shadow: 4px 4px 0 #000;
+  /* Behind pictures that can be transparent. */
+  --see-through: repeating-conic-gradient(#8a8996 0 25%, #55545f 0 50%) 0 0 /
+    12px 12px;
   color: var(--ink);
 
   color-scheme: dark;
