@@ -15,6 +15,7 @@ import {
   PLAYER_NAME_PATTERN,
   type PlayerState,
   type ServerMessage,
+  type TopLayer,
   type WorldText,
 } from "../shared/protocol.ts";
 import { isSameSecret, newSessionToken, verifyPassword } from "./auth.ts";
@@ -512,6 +513,18 @@ export class GameServer {
     return bytes.length === expected ? bytes : undefined;
   }
 
+  /** Returns undefined when the value isn't a valid top layer (or null). */
+  private parseTop(
+    room: Room,
+    value: unknown,
+  ): { pixels: Buffer; hideWhenUnder: boolean } | null | undefined {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== "object") return undefined;
+    const { pixels, hideWhenUnder } = value as Partial<TopLayer>;
+    const bytes = this.decodePixels(room, pixels);
+    return bytes && { pixels: bytes, hideWhenUnder: hideWhenUnder === true };
+  }
+
   private setTile(
     client: Client,
     message: Extract<ClientMessage, { t: "setTile" }>,
@@ -520,7 +533,14 @@ export class GameServer {
     const { x, y } = message;
     const pixels = this.decodePixels(room, message.pixels);
     const interaction = parseInteraction(message.interaction);
-    if (!isCoord(x) || !isCoord(y) || !pixels || interaction === undefined) {
+    const top = this.parseTop(room, message.top);
+    if (
+      !isCoord(x) ||
+      !isCoord(y) ||
+      !pixels ||
+      interaction === undefined ||
+      top === undefined
+    ) {
       send(client, { t: "error", error: "invalidTile" });
       return;
     }
@@ -528,16 +548,19 @@ export class GameServer {
     const walkable = isOrigin(x, y) ? true : message.walkable === true;
     this.store.upsertTile(
       room.world.id,
-      x,
-      y,
-      pixels,
-      walkable,
-      interaction,
+      { x, y, pixels, walkable, interaction, top },
       client.user!.id,
     );
     room.broadcast({
       t: "tile",
-      tile: { x, y, pixels: pixels.toString("base64"), walkable, interaction },
+      tile: {
+        x,
+        y,
+        pixels: pixels.toString("base64"),
+        walkable,
+        interaction,
+        top: top && { ...top, pixels: top.pixels.toString("base64") },
+      },
       by: client.user!.id,
     });
   }
@@ -563,7 +586,13 @@ export class GameServer {
     const room = client.room!;
     const name = typeof message.name === "string" ? message.name.trim() : "";
     const pixels = this.decodePixels(room, message.pixels);
-    if (!name || name.length > MAX_LIBRARY_NAME || !pixels) {
+    const top = this.parseTop(room, message.top);
+    if (
+      !name ||
+      name.length > MAX_LIBRARY_NAME ||
+      !pixels ||
+      top === undefined
+    ) {
       send(client, { t: "error", error: "invalidLibraryTile" });
       return;
     }
@@ -572,6 +601,7 @@ export class GameServer {
       name,
       pixels,
       message.walkable === true,
+      top,
       client.user!.id,
     );
     // Saving counts as using, so the new tile comes first for its creator.

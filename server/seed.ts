@@ -23,11 +23,13 @@ export function seed(store: Store) {
   if (!store.hasTile(world.id, ORIGIN.x, ORIGIN.y)) {
     store.upsertTile(
       world.id,
-      ORIGIN.x,
-      ORIGIN.y,
-      grassPixels(world.tile_size),
-      true,
-      null,
+      {
+        ...ORIGIN,
+        pixels: grassPixels(world.tile_size),
+        walkable: true,
+        interaction: null,
+        top: null,
+      },
       null,
     );
     console.log(`[seed] created origin tile in "${world.name}"`);

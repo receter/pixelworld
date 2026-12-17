@@ -52,6 +52,7 @@ export const de: Record<MessageId, string> = {
   "editor.closeEditor": "Editor schließen",
   "editor.closeHint": "Schließen (Esc)",
   "editor.pencil": "Stift",
+  "editor.eraser": "Radierer",
   "editor.fill": "Füllen",
   "editor.picker": "Pipette",
   "editor.undo": "Zurück",
@@ -63,7 +64,19 @@ export const de: Record<MessageId, string> = {
   "editor.color": "Farbe",
   "editor.anyColor": "Beliebige Farbe wählen",
   "editor.customColor": "Eigene Farbe",
+  "editor.opacity": "Deckkraft",
   "editor.recent": "Zuletzt",
+  "editor.bottomLayer": "Untere Ebene",
+  "editor.bottomLayerHint": "Worauf Spieler gehen oder wogegen sie stoßen",
+  "editor.topLayer": "Obere Ebene",
+  "editor.topLayerHint":
+    "Liegt über den Spielern, z. B. ein Dach oder eine Baumkrone",
+  "editor.hideWhenUnder": "Ausblenden, wenn man darunter steht",
+  "editor.hideWhenUnderHint":
+    "Blendet diese obere Ebene und alle damit verbundenen, bei denen das auch eingestellt ist, aus, solange der Spieler darunter steht.",
+  "editor.hideWhenUnderShort": "Mit allen verbundenen, wie bei einem Dach.",
+  "editor.hideWhenUnderEmpty": "Gilt, sobald du diese obere Ebene bemalst.",
+  "editor.removeTop": "Obere Ebene entfernen",
   "editor.walkable": "Begehbar",
   "editor.walkableOrigin":
     "Auf dem Startfeld beginnen alle, deshalb bleibt es begehbar.",
@@ -90,6 +103,7 @@ export const de: Record<MessageId, string> = {
   "editor.removeOrigin": "Das Startfeld kann nicht geleert werden",
 
   "library.use": "„{name}“ auf dieses Feld malen",
+  "library.noTop": "„{name}“ hat keine obere Ebene",
   "library.by": "von {name}",
   "library.notWalkable": "nicht begehbar",
   "library.delete": "{name} löschen",

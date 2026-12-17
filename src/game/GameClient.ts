@@ -10,17 +10,26 @@ import {
   type LibraryItem,
   type PlayerState,
   type ServerMessage,
+  type TileData,
+  type TopLayer,
   type WorldInfo,
   type WorldText,
 } from "../../shared/protocol.ts";
+import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
+
+export interface TopContent {
+  pixels: Pixels;
+  hideWhenUnder: boolean;
+}
 
 export interface Tile {
   x: number;
   y: number;
-  pixels: Uint8ClampedArray<ArrayBuffer>;
+  pixels: Pixels;
   walkable: boolean;
   interaction: Interaction | null;
+  top: (TopContent & { canvas: HTMLCanvasElement }) | null;
   canvas: HTMLCanvasElement;
 }
 
@@ -43,10 +52,14 @@ export type Mode = "play" | "edit";
 export type Cell = { x: number; y: number };
 
 /** What a cell holds; null is an empty cell. */
-export type TileContent = Pick<
-  Tile,
-  "pixels" | "walkable" | "interaction"
-> | null;
+export type TileContent =
+  | (Pick<Tile, "pixels" | "walkable" | "interaction"> & {
+      top: TopContent | null;
+    })
+  | null;
+
+/** The part of a tile that the editor paints on. */
+export type Layer = "bottom" | "top";
 
 /** Something to tell the player: the text is the message `notice.<code>`. */
 export type Notice =
@@ -63,6 +76,10 @@ export interface UiState {
   mode: Mode;
   selected: Cell | null;
   hovered: Cell | null;
+  /** Kept while going from cell to cell, so a roof can be painted in one go. */
+  layer: Layer;
+  /** Whether a new top layer gets hideWhenUnder. Kept for the same reason. */
+  newTopHides: boolean;
   position: Cell;
   library: LibraryItem[];
   playerCount: number;
@@ -131,6 +148,8 @@ export class GameClient {
       mode: "play",
       selected: null,
       hovered: null,
+      layer: "bottom",
+      newTopHides: false,
       position: { x: 0, y: 0 },
       library: [],
       playerCount: 0,
@@ -335,8 +354,8 @@ export class GameClient {
         this.setUi({ status: "loggedOut", authError: message.error });
         return;
       case "tile": {
-        const { x, y, pixels, walkable, interaction } = message.tile;
-        const content = { pixels: decodePixels(pixels), walkable, interaction };
+        const { x, y } = message.tile;
+        const content = decodeTile(message.tile);
         return this.onTileChanged({ x, y }, content, message.by);
       }
       case "tileCleared":
@@ -412,12 +431,7 @@ export class GameClient {
     this.reconnectAttempt = 0;
     this.tileSize = message.world.tileSize;
     this.tiles.clear();
-    for (const { x, y, pixels, walkable, interaction } of message.tiles) {
-      this.putTile(
-        { x, y },
-        { pixels: decodePixels(pixels), walkable, interaction },
-      );
-    }
+    for (const tile of message.tiles) this.putTile(tile, decodeTile(tile));
     this.texts.clear();
     for (const text of message.texts) this.texts.set(text.id, text);
     this.others.clear();
@@ -502,7 +516,7 @@ export class GameClient {
       this.tiles.delete(key);
       return;
     }
-    const { pixels, walkable, interaction } = content;
+    const { pixels, walkable, interaction, top } = content;
     const existing = this.tiles.get(key);
     this.tiles.set(key, {
       x,
@@ -510,6 +524,15 @@ export class GameClient {
       pixels,
       walkable,
       interaction,
+      top: top && {
+        pixels: top.pixels,
+        hideWhenUnder: top.hideWhenUnder,
+        canvas: pixelsToCanvas(
+          top.pixels,
+          this.tileSize,
+          existing?.top?.canvas,
+        ),
+      },
       canvas: pixelsToCanvas(pixels, this.tileSize, existing?.canvas),
     });
   }
@@ -575,6 +598,14 @@ export class GameClient {
     this.setUi({ selected: cell, library: this.sortedLibrary() });
   }
 
+  setLayer(layer: Layer) {
+    this.setUi({ layer });
+  }
+
+  setNewTopHides(newTopHides: boolean) {
+    this.setUi({ newTopHides });
+  }
+
   closeEditor() {
     this.setUi({ selected: null });
   }
@@ -616,6 +647,7 @@ export class GameClient {
             pixels: encodePixels(tile.pixels),
             walkable: tile.walkable,
             interaction: tile.interaction,
+            top: encodeTop(tile.top),
           }
         : { t: "clearTile", x, y },
     );
@@ -631,12 +663,13 @@ export class GameClient {
     }
   }
 
-  saveToLibrary(name: string, pixels: Uint8ClampedArray, walkable: boolean) {
+  saveToLibrary(name: string, content: NonNullable<TileContent>) {
     this.send({
       t: "librarySave",
       name,
-      pixels: encodePixels(pixels),
-      walkable,
+      pixels: encodePixels(content.pixels),
+      walkable: content.walkable,
+      top: encodeTop(content.top),
     });
   }
 
@@ -664,6 +697,29 @@ export class GameClient {
   deleteFromLibrary(id: number) {
     this.send({ t: "libraryDelete", id });
   }
+}
+
+export function decodeTop(top: TopLayer | null): TopContent | null {
+  return top && { ...top, pixels: decodePixels(top.pixels) };
+}
+
+function encodeTop(top: TopContent | null): TopLayer | null {
+  return (
+    top && {
+      pixels: encodePixels(top.pixels),
+      hideWhenUnder: top.hideWhenUnder,
+    }
+  );
+}
+
+function decodeTile(tile: TileData): TileContent {
+  const { pixels, walkable, interaction, top } = tile;
+  return {
+    pixels: decodePixels(pixels),
+    walkable,
+    interaction,
+    top: decodeTop(top),
+  };
 }
 
 function walkerFrom(player: PlayerState): Walker {

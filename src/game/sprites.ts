@@ -27,6 +27,71 @@ const SHADOW = [
 const sheet = new Image();
 sheet.src = sheetUrl;
 
+/** Light on the edge of the character, dark around it, to show on any color. */
+const OUTLINE_INNER = [255, 255, 255, 170];
+const OUTLINE_OUTER = [0, 0, 0, 90];
+
+/** The walking frames as outlines, made from the sheet when first needed. */
+let outlines: HTMLCanvasElement | null = null;
+
+const isLoaded = () => sheet.complete && sheet.naturalWidth > 0;
+
+function makeOutlines(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = Object.keys(COLUMNS).length * FRAME_SIZE;
+  canvas.height = sheet.naturalHeight;
+  const { width, height } = canvas;
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(sheet, 0, 0);
+  const source = ctx.getImageData(0, 0, width, height).data;
+  const result = ctx.createImageData(width, height);
+  const isBody = (x: number, y: number) =>
+    x >= 0 &&
+    y >= 0 &&
+    x < width &&
+    y < height &&
+    source[(y * width + x) * 4 + 3] > 127;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const body = isBody(x, y);
+      const onEdge =
+        isBody(x - 1, y) !== body ||
+        isBody(x + 1, y) !== body ||
+        isBody(x, y - 1) !== body ||
+        isBody(x, y + 1) !== body;
+      if (!onEdge) continue;
+      result.data.set(
+        body ? OUTLINE_INNER : OUTLINE_OUTER,
+        (y * width + x) * 4,
+      );
+    }
+  }
+  ctx.putImageData(result, 0, 0);
+  return canvas;
+}
+
+function drawFrame(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  dir: Dir,
+  frame: Frame,
+  x: number,
+  y: number,
+) {
+  ctx.drawImage(
+    source,
+    COLUMNS[frame] * FRAME_SIZE,
+    ROWS[dir] * FRAME_SIZE,
+    FRAME_SIZE,
+    FRAME_SIZE,
+    x,
+    y,
+    FRAME_SIZE,
+    FRAME_SIZE,
+  );
+}
+
 /**
  * Draws the character and its shadow, with the frame's top left corner at x, y.
  * Never scaled, whatever the world's tile size. Draws nothing until the sheet
@@ -39,18 +104,21 @@ export function drawCharacter(
   x: number,
   y: number,
 ) {
-  if (!sheet.complete || sheet.naturalWidth === 0) return;
+  if (!isLoaded()) return;
   ctx.fillStyle = "rgba(0,0,0,0.28)";
   for (const [sx, sy, width] of SHADOW) ctx.fillRect(x + sx, y + sy, width, 1);
-  ctx.drawImage(
-    sheet,
-    COLUMNS[frame] * FRAME_SIZE,
-    ROWS[dir] * FRAME_SIZE,
-    FRAME_SIZE,
-    FRAME_SIZE,
-    x,
-    y,
-    FRAME_SIZE,
-    FRAME_SIZE,
-  );
+  drawFrame(ctx, sheet, dir, frame, x, y);
+}
+
+/** Draws only the outline of the character, positioned like drawCharacter. */
+export function drawOutline(
+  ctx: CanvasRenderingContext2D,
+  dir: Dir,
+  frame: Frame,
+  x: number,
+  y: number,
+) {
+  if (!isLoaded()) return;
+  outlines ??= makeOutlines();
+  drawFrame(ctx, outlines, dir, frame, x, y);
 }

@@ -19,15 +19,10 @@ export function encodePixels(pixels: Uint8ClampedArray): string {
 
 export function blankPixels(
   size: number,
-  rgb: Rgb = [0, 0, 0],
+  color: Rgba = [0, 0, 0, 255],
 ): Uint8ClampedArray<ArrayBuffer> {
   const pixels = new Uint8ClampedArray(size * size * 4);
-  for (let i = 0; i < pixels.length; i += 4) {
-    pixels[i] = rgb[0];
-    pixels[i + 1] = rgb[1];
-    pixels[i + 2] = rgb[2];
-    pixels[i + 3] = 255;
-  }
+  for (let i = 0; i < pixels.length; i += 4) pixels.set(color, i);
   return pixels;
 }
 
@@ -43,12 +38,16 @@ export function pixelsToCanvas(
 }
 
 export type Rgb = [number, number, number];
+/** Alpha goes from 0 to 255 too. */
+export type Rgba = [...Rgb, number];
+
+export const TRANSPARENT: Rgba = [0, 0, 0, 0];
 
 export function hexToRgb(hex: string): Rgb {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export function rgbToHex([r, g, b]: Rgb): string {
+export function rgbToHex([r, g, b]: Rgb | Rgba): string {
   return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
 }

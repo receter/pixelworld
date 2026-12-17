@@ -41,6 +41,17 @@ export interface WorldInfo {
   tileSize: number;
 }
 
+/** A second layer of a tile, drawn above players. It doesn't affect walking. */
+export interface TopLayer {
+  /** Like the tile's own pixels, but they can be (partly) transparent. */
+  pixels: string;
+  /**
+   * Not drawn for a player standing under it, together with all the top layers
+   * connected to it that have this set too.
+   */
+  hideWhenUnder: boolean;
+}
+
 export interface TileData {
   x: number;
   y: number;
@@ -49,6 +60,7 @@ export interface TileData {
   walkable: boolean;
   /** Null when the tile isn't interactable. */
   interaction: Interaction | null;
+  top: TopLayer | null;
 }
 
 /** A text shown in the world above a tile, for everyone at the same time. */
@@ -66,6 +78,7 @@ export interface LibraryItem {
   name: string;
   pixels: string;
   walkable: boolean;
+  top: TopLayer | null;
   createdBy: string | null;
 }
 
@@ -100,9 +113,16 @@ export type ClientMessage =
       pixels: string;
       walkable: boolean;
       interaction: Interaction | null;
+      top: TopLayer | null;
     }
   | { t: "clearTile"; x: number; y: number }
-  | { t: "librarySave"; name: string; pixels: string; walkable: boolean }
+  | {
+      t: "librarySave";
+      name: string;
+      pixels: string;
+      walkable: boolean;
+      top: TopLayer | null;
+    }
   /** Puts a library tile first in this player's own order. */
   | { t: "libraryUse"; id: number }
   | { t: "libraryDelete"; id: number };

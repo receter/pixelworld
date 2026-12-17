@@ -37,6 +37,8 @@ export default function App() {
           tilesVersion={ui.tilesVersion}
           selectedChanges={ui.selectedChanges}
           library={ui.library}
+          layer={ui.layer}
+          newTopHides={ui.newTopHides}
         />
       )}
     </>

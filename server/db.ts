@@ -7,6 +7,7 @@ import type {
   Interaction,
   LibraryItem,
   TileData,
+  TopLayer,
 } from "../shared/protocol.ts";
 
 const SCHEMA = `
@@ -40,6 +41,8 @@ CREATE TABLE IF NOT EXISTS tiles (
   interaction TEXT,
   updated_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
   updated_at  INTEGER NOT NULL,
+  top_pixels  BLOB,
+  top_hide    INTEGER,
   PRIMARY KEY (world_id, x, y)
 );
 
@@ -50,7 +53,9 @@ CREATE TABLE IF NOT EXISTS library (
   pixels     BLOB    NOT NULL,
   walkable   INTEGER NOT NULL,
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  top_pixels BLOB,
+  top_hide   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS library_uses (
@@ -75,6 +80,8 @@ export const DB_FILE =
   process.env.DB_FILE ?? path.join(ROOT, "data", "pixelworld.db");
 
 const USER_COLUMNS = "id, name, password_hash, google_id, blocked_at";
+const LIBRARY_COLUMNS =
+  "l.id, l.name, l.pixels, l.walkable, l.top_pixels, l.top_hide, u.name AS created_by_name";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface UserRow {
@@ -93,7 +100,28 @@ export interface WorldRow {
   tile_size: number;
 }
 
-interface TileRow {
+/** A tile's top layer with its pixels as bytes. */
+export interface StoredTop {
+  pixels: Uint8Array;
+  hideWhenUnder: boolean;
+}
+
+export interface StoredTile {
+  x: number;
+  y: number;
+  pixels: Uint8Array;
+  walkable: boolean;
+  interaction: Interaction | null;
+  top: StoredTop | null;
+}
+
+/** Both are null when there is no top layer. */
+interface TopColumns {
+  top_pixels: Uint8Array | null;
+  top_hide: number | null;
+}
+
+interface TileRow extends TopColumns {
   x: number;
   y: number;
   pixels: Uint8Array;
@@ -102,7 +130,7 @@ interface TileRow {
   interaction: string | null;
 }
 
-interface LibraryRow {
+interface LibraryRow extends TopColumns {
   id: number;
   name: string;
   pixels: Uint8Array;
@@ -136,6 +164,10 @@ export class Store {
     );
     this.db.exec(SCHEMA);
     this.addMissingColumn("tiles", "interaction", "TEXT");
+    for (const table of ["tiles", "library"]) {
+      this.addMissingColumn(table, "top_pixels", "BLOB");
+      this.addMissingColumn(table, "top_hide", "INTEGER");
+    }
     this.addMissingColumn("users", "google_id", "TEXT");
     this.addMissingColumn("users", "blocked_at", "INTEGER");
     this.db.exec(
@@ -272,7 +304,8 @@ export class Store {
   listTiles(worldId: number): TileData[] {
     const rows = this.db
       .prepare(
-        "SELECT x, y, pixels, walkable, interaction FROM tiles WHERE world_id = ?",
+        `SELECT x, y, pixels, walkable, interaction, top_pixels, top_hide
+         FROM tiles WHERE world_id = ?`,
       )
       .all(worldId) as unknown as TileRow[];
     return rows.map((row) => ({
@@ -281,6 +314,7 @@ export class Store {
       pixels: toBase64(row.pixels),
       walkable: row.walkable === 1,
       interaction: parseInteraction(row.interaction),
+      top: topFromRow(row),
     }));
   }
 
@@ -309,24 +343,20 @@ export class Store {
     );
   }
 
-  upsertTile(
-    worldId: number,
-    x: number,
-    y: number,
-    pixels: Uint8Array,
-    walkable: boolean,
-    interaction: Interaction | null,
-    userId: number | null,
-  ) {
+  upsertTile(worldId: number, tile: StoredTile, userId: number | null) {
+    const { x, y, pixels, walkable, interaction, top } = tile;
     this.db
       .prepare(
         `INSERT INTO tiles
-           (world_id, x, y, pixels, walkable, interaction, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           (world_id, x, y, pixels, walkable, interaction, top_pixels, top_hide,
+            updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (world_id, x, y) DO UPDATE SET
            pixels = excluded.pixels,
            walkable = excluded.walkable,
            interaction = excluded.interaction,
+           top_pixels = excluded.top_pixels,
+           top_hide = excluded.top_hide,
            updated_by = excluded.updated_by,
            updated_at = excluded.updated_at`,
       )
@@ -337,6 +367,7 @@ export class Store {
         pixels,
         walkable ? 1 : 0,
         interaction && JSON.stringify(interaction),
+        ...topColumns(top),
         userId,
         Date.now(),
       );
@@ -362,7 +393,7 @@ export class Store {
   listLibrary(worldId: number, userId: number): LibraryItem[] {
     const rows = this.db
       .prepare(
-        `SELECT l.id, l.name, l.pixels, l.walkable, u.name AS created_by_name
+        `SELECT ${LIBRARY_COLUMNS}
          FROM library l
          LEFT JOIN users u ON u.id = l.created_by
          LEFT JOIN library_uses uses
@@ -379,17 +410,28 @@ export class Store {
     name: string,
     pixels: Uint8Array,
     walkable: boolean,
+    top: StoredTop | null,
     userId: number,
   ): LibraryItem {
     const result = this.db
       .prepare(
-        `INSERT INTO library (world_id, name, pixels, walkable, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO library
+           (world_id, name, pixels, walkable, top_pixels, top_hide,
+            created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(worldId, name, pixels, walkable ? 1 : 0, userId, Date.now());
+      .run(
+        worldId,
+        name,
+        pixels,
+        walkable ? 1 : 0,
+        ...topColumns(top),
+        userId,
+        Date.now(),
+      );
     const row = this.db
       .prepare(
-        `SELECT l.id, l.name, l.pixels, l.walkable, u.name AS created_by_name
+        `SELECT ${LIBRARY_COLUMNS}
          FROM library l LEFT JOIN users u ON u.id = l.created_by
          WHERE l.id = ?`,
       )
@@ -441,12 +483,28 @@ function parseInteraction(json: string | null): Interaction | null {
   return json === null ? null : (JSON.parse(json) as Interaction);
 }
 
+function topFromRow(row: TopColumns): TopLayer | null {
+  if (!row.top_pixels) return null;
+  return {
+    pixels: toBase64(row.top_pixels),
+    hideWhenUnder: row.top_hide === 1,
+  };
+}
+
+/** The values for top_pixels and top_hide. */
+function topColumns(
+  top: StoredTop | null,
+): [Uint8Array, number] | [null, null] {
+  return top ? [top.pixels, top.hideWhenUnder ? 1 : 0] : [null, null];
+}
+
 function libraryItemFromRow(row: LibraryRow): LibraryItem {
   return {
     id: row.id,
     name: row.name,
     pixels: toBase64(row.pixels),
     walkable: row.walkable === 1,
+    top: topFromRow(row),
     createdBy: row.created_by_name,
   };
 }

@@ -50,10 +50,15 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 **Interactions.** A tile's `interaction` is null or an object with a `kind` (only `text` so far), stored as JSON. `interactionTarget` in `shared/interaction.ts` holds the rules for what a player can interact with; the client uses it for the indicator and the server to act, so `interact` messages carry no target. Texts in the world belong to the server: it alone starts and ends them (`Room.showText`, `hideTexts`), so clients never run their own timers for them.
 
+**Drawing order.** Bottom layers, players, top layers, the outlines of covered players, then edit marks, names, the interaction indicator and texts. Anything that can be under a roof is drawn before the top layers. `hiddenRoof` in `src/game/roofs.ts` decides which top layers are left out; that depends on the own player only and never affects the server.
+
+**Painting.** `PaintCanvas`, `ColorPicker` and `usePaintTools` in `src/ui/` know nothing about tiles, so other editors can use them. Painting replaces pixels including their alpha, it never blends. Bottom layers are always opaque.
+
 **One resolution.** Everything inside the world is drawn in world pixels (the pixels of that world's tiles, whose size differs per world) at whole positions into a small scene canvas, which is then scaled up once. Never draw directly to the screen canvas, use smooth shapes or `fillText`, or scale sprites to the tile size. Text inside the world goes through `pixelText.ts`.
 
 **Rules that span client and server**
 
 - A cell without a tile is empty, black and not walkable.
 - The origin tile (0, 0) is the spawn point: it can't be removed and is always walkable.
+- The top layer is only for looks: it never changes walking or interactions.
 - Tile pixels are RGBA, base64 in messages and blobs in the database. Their length depends on the world's tile size, as do library tiles, so the library belongs to one world.

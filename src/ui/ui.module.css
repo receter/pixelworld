@@ -78,3 +78,31 @@
   color: var(--ink);
   font-size: 11px;
 }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tool {
+  padding: 4px 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+
+.tool[aria-pressed="true"] {
+  border-color: #000;
+  background: var(--gold);
+  color: #1d1600;
+  font-weight: 700;
+}
+
+.tool[aria-pressed="true"]:hover {
+  border-color: #000;
+  background: #ffd25e;
+}
+
+.spacer {
+  flex: 1;
+}

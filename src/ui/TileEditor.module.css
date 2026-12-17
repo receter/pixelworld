@@ -54,75 +54,8 @@
   gap: 8px;
 }
 
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.tool {
-  padding: 4px 8px;
-  min-height: 28px;
-  font-size: 12px;
-}
-
-.tool[aria-pressed="true"] {
-  border-color: #000;
-  background: var(--gold);
-  color: #1d1600;
-  font-weight: 700;
-}
-
-.tool[aria-pressed="true"]:hover {
-  border-color: #000;
-  background: #ffd25e;
-}
-
-.spacer {
+.layer {
   flex: 1;
-}
-
-.grid {
-  display: block;
-  cursor: crosshair;
-  outline: 2px solid #000;
-  box-shadow: var(--hard-shadow);
-  touch-action: none;
-}
-
-.gridFrame {
-  position: relative;
-}
-
-/* Dims the border of neighboring pixels; the side being pointed at fades in. */
-.borderDim {
-  display: grid;
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.borderDim span {
-  opacity: 0;
-  transition: opacity 200ms ease-in;
-  background: #000;
-}
-
-.borderDim span[data-dim="true"] {
-  opacity: 0.5;
-  transition-timing-function: ease-out;
-}
-
-.grid[data-tool="picker"] {
-  cursor: copy;
-}
-
-.grid[data-tool="none"] {
-  cursor: default;
-}
-
-.grid[data-tool="fill"] {
-  cursor: cell;
 }
 
 .hint {
@@ -155,60 +88,6 @@
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-
-.subheading {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-weight: 400;
-  font-size: 11px;
-}
-
-.current {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.currentSwatch {
-  position: relative;
-  cursor: pointer;
-  outline: 2px solid #000;
-  border: 2px solid var(--ink);
-  width: 40px;
-  height: 40px;
-}
-
-.colorInput {
-  position: absolute;
-  opacity: 0;
-  cursor: pointer;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.palette {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 3px;
-}
-
-.swatch {
-  cursor: pointer;
-  border: 1px solid rgba(0, 0, 0, 0.6);
-  border-radius: 0;
-  padding: 0;
-  aspect-ratio: 1;
-}
-
-.swatch:hover {
-  transform: scale(1.12);
-}
-
-.swatch[aria-pressed="true"] {
-  outline: 2px solid var(--ink);
-  outline-offset: 1px;
 }
 
 .toggle {
@@ -307,7 +186,12 @@
   width: 64px;
 }
 
-.entryUse:hover {
+.entryUse:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.entryUse:hover:not(:disabled) {
   border-color: var(--line);
   background: var(--panel-raised);
 }

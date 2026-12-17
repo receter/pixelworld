@@ -3,6 +3,8 @@ import { isTyping } from "./dom.ts";
 import {
   type Cell,
   type GameClient,
+  type Tile,
+  tileKey,
   type Walker,
   walkerPosition,
 } from "./GameClient.ts";
@@ -13,7 +15,14 @@ import {
   KEY_WIDTH,
 } from "./interactionArt.ts";
 import { drawLabel } from "./pixelText.ts";
-import { drawCharacter, type Frame, FRAME_SIZE, HEAD_TOP } from "./sprites.ts";
+import { hiddenRoof } from "./roofs.ts";
+import {
+  drawCharacter,
+  drawOutline,
+  type Frame,
+  FRAME_SIZE,
+  HEAD_TOP,
+} from "./sprites.ts";
 
 const WALK_MS = 200;
 const RUN_MS = 115;
@@ -29,6 +38,15 @@ const ZOOM_KEY = "pixelworld.zoom";
 
 /** Also shown on the key that marks where interacting is possible. */
 const INTERACT_KEY = "F";
+
+/** A character with the position and frame it is drawn at right now. */
+interface PlacedWalker {
+  walker: Walker;
+  frame: Frame;
+  /** Top left corner of the frame in the scene. */
+  sx: number;
+  sy: number;
+}
 
 const KEY_DIRS: Record<string, Dir> = {
   ArrowUp: "up",
@@ -54,7 +72,11 @@ export class GameView {
   private readonly screen: CanvasRenderingContext2D;
   /** The visible part of the world at one canvas pixel per world pixel. */
   private readonly scene: CanvasRenderingContext2D;
+  /** Used to cut a character's outline to the part under a top layer. */
+  private readonly mask: CanvasRenderingContext2D;
   private readonly client: GameClient;
+  /** The result of hiddenRoof, and what it was computed for. */
+  private roof = { hidden: new Set<string>(), for: "" };
   private frame = 0;
   private lastTime = performance.now();
   private dpr = 1;
@@ -98,6 +120,10 @@ export class GameView {
     this.scene = document
       .createElement("canvas")
       .getContext("2d", { alpha: false })!;
+    const mask = document.createElement("canvas");
+    mask.width = FRAME_SIZE;
+    mask.height = FRAME_SIZE;
+    this.mask = mask.getContext("2d")!;
     this.client = client;
 
     this.resize();
@@ -488,16 +514,29 @@ export class GameView {
     const x1 = Math.ceil((width - ox) / ts);
     const y1 = Math.ceil((height - oy) / ts);
 
-    for (const tile of client.tiles.values()) {
-      if (tile.x < x0 || tile.x > x1 || tile.y < y0 || tile.y > y1) continue;
-      const sx = ox + tile.x * ts;
-      const sy = oy + tile.y * ts;
-      scene.drawImage(tile.canvas, sx, sy);
-      if (edit && !tile.walkable) this.drawBlocked(sx, sy, ts);
-      if (edit && tile.interaction) drawLabel(scene, "!", sx + ts - 3, sy + 8);
+    const visible = [...client.tiles.values()].filter(
+      ({ x, y }) => x >= x0 && x <= x1 && y >= y0 && y <= y1,
+    );
+    for (const { x, y, canvas } of visible) {
+      scene.drawImage(canvas, ox + x * ts, oy + y * ts);
+    }
+
+    const walkers = this.placeWalkers(now, ox, oy, ts);
+    for (const { walker, frame, sx, sy } of walkers) {
+      drawCharacter(scene, walker.dir, frame, sx, sy);
+    }
+
+    const hidden = this.hiddenTops();
+    for (const { x, y, top } of visible) {
+      if (!top || hidden.has(tileKey(x, y))) continue;
+      scene.drawImage(top.canvas, ox + x * ts, oy + y * ts);
+    }
+    for (const placed of walkers) {
+      this.drawCoveredOutline(placed, hidden, ox, oy, ts);
     }
 
     if (edit) {
+      for (const tile of visible) this.drawEditMarks(tile, ox, oy, ts);
       scene.fillStyle = "rgba(255,255,255,0.09)";
       scene.beginPath();
       for (let x = x0; x <= x1; x++) scene.rect(ox + x * ts, 0, 1, height);
@@ -505,7 +544,10 @@ export class GameView {
       scene.fill();
     }
 
-    this.drawPlayers(now, ox, oy, ts);
+    for (const { walker, sx, sy } of walkers) {
+      if (walker === client.me) continue;
+      drawLabel(scene, walker.name, sx + FRAME_SIZE / 2, sy + HEAD_TOP - 1);
+    }
     if (!edit) this.drawInteractionIndicator(now, ox, oy, ts);
     // Above the tile, or above a character standing on it if that is taller.
     const lift = Math.max(0, Math.round((FRAME_SIZE - ts) / 2));
@@ -525,6 +567,61 @@ export class GameView {
 
     screen.imageSmoothingEnabled = false;
     screen.drawImage(scene.canvas, 0, 0, width * zoom, height * zoom);
+  }
+
+  /** The cells whose top layer isn't drawn, see hiddenRoof. */
+  private hiddenTops(): Set<string> {
+    const { me, tiles } = this.client;
+    const { layer, mode, selected, tilesVersion } = this.client.getSnapshot();
+    // While painting a roof it has to be visible, even from inside the house.
+    const paintingTop = mode === "edit" && selected && layer === "top";
+    const key =
+      me && !paintingTop ? `${tilesVersion} ${tileKey(me.x, me.y)}` : "";
+    if (this.roof.for !== key) {
+      this.roof = {
+        hidden: me && key ? hiddenRoof(tiles, me) : new Set(),
+        for: key,
+      };
+    }
+    return this.roof.hidden;
+  }
+
+  /** Shows where a character is when something on a top layer covers it. */
+  private drawCoveredOutline(
+    { walker, frame, sx, sy }: PlacedWalker,
+    hidden: Set<string>,
+    ox: number,
+    oy: number,
+    ts: number,
+  ) {
+    const { client, mask, scene } = this;
+    const left = sx - ox;
+    const top = sy - oy;
+    mask.clearRect(0, 0, FRAME_SIZE, FRAME_SIZE);
+    let covered = false;
+    const lastX = Math.floor((left + FRAME_SIZE - 1) / ts);
+    const lastY = Math.floor((top + FRAME_SIZE - 1) / ts);
+    for (let y = Math.floor(top / ts); y <= lastY; y++) {
+      for (let x = Math.floor(left / ts); x <= lastX; x++) {
+        const tile = client.getTile(x, y);
+        if (!tile?.top || hidden.has(tileKey(x, y))) continue;
+        mask.drawImage(tile.top.canvas, x * ts - left, y * ts - top);
+        covered = true;
+      }
+    }
+    if (!covered) return;
+    // Keeps the outline only where the top layer is, as strong as it is opaque.
+    mask.globalCompositeOperation = "source-in";
+    drawOutline(mask, walker.dir, frame, 0, 0);
+    mask.globalCompositeOperation = "source-over";
+    scene.drawImage(mask.canvas, sx, sy);
+  }
+
+  private drawEditMarks(tile: Tile, ox: number, oy: number, ts: number) {
+    const sx = ox + tile.x * ts;
+    const sy = oy + tile.y * ts;
+    if (!tile.walkable) this.drawBlocked(sx, sy, ts);
+    if (tile.interaction) drawLabel(this.scene, "!", sx + ts - 3, sy + 8);
   }
 
   /** Tints a tile you can't walk on and puts a small "×" in its corner. */
@@ -588,35 +685,28 @@ export class GameView {
     drawKey(this.scene, INTERACT_KEY, x, oy + target.y * ts + y - bob);
   }
 
-  private drawPlayers(now: number, ox: number, oy: number, ts: number) {
-    const { client, scene } = this;
-    const walkers = [...client.others.values()];
-    if (client.me) walkers.push(client.me);
-
-    const placed = walkers
-      .map((walker) => {
-        const [x, y, t] = this.walkerPixel(walker, now);
-        return { walker, x, y, t };
-      })
-      .sort((a, b) => a.y - b.y);
-
+  /** All characters in drawing order: the ones further down cover the others. */
+  private placeWalkers(
+    now: number,
+    ox: number,
+    oy: number,
+    ts: number,
+  ): PlacedWalker[] {
+    const walkers = [...this.client.others.values()];
+    if (this.client.me) walkers.push(this.client.me);
     // Characters keep their own size and are centred on the tile.
     const inset = Math.round((ts - FRAME_SIZE) / 2);
-    for (const { walker, x, y, t } of placed) {
-      const sx = ox + x + inset;
-      const sy = oy + y + inset;
-      const moving =
-        t < 1 && (walker.fromX !== walker.x || walker.fromY !== walker.y);
-      // Each step puts one foot forward, then brings the legs back together.
-      let frame: Frame = "stand";
-      if (moving && t >= 0.5) frame = "between";
-      else if (moving) frame = walker.steps % 2 === 0 ? "stepA" : "stepB";
-
-      drawCharacter(scene, walker.dir, frame, sx, sy);
-      if (walker !== client.me) {
-        const center = sx + FRAME_SIZE / 2;
-        drawLabel(scene, walker.name, center, sy + HEAD_TOP - 1);
-      }
-    }
+    return walkers
+      .map((walker) => {
+        const [x, y, t] = this.walkerPixel(walker, now);
+        const moving =
+          t < 1 && (walker.fromX !== walker.x || walker.fromY !== walker.y);
+        // Each step puts one foot forward, then brings the legs back together.
+        let frame: Frame = "stand";
+        if (moving && t >= 0.5) frame = "between";
+        else if (moving) frame = walker.steps % 2 === 0 ? "stepA" : "stepB";
+        return { walker, frame, sx: ox + x + inset, sy: oy + y + inset };
+      })
+      .sort((a, b) => a.sy - b.sy);
   }
 }

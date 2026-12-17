@@ -155,12 +155,20 @@ mouse wheel to zoom, `T` or `Esc` to go back to play mode. Unwalkable tiles are
 tinted red.
 
 **Tile editor:** everything you paint appears in the world right away, for
-everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click
-to pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. The
-one pixel border around the tile shows the neighbouring tiles, each side dimmed until
+everyone. Pencil (`B`), eraser (`E`, top layer only), fill (`G`), color picker
+(`I`), right-click or Alt+click to pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo
+and redo, `Esc` to close. The one pixel border around the tile shows the neighbouring tiles, each side dimmed until
 you point at it; colors can be picked from it too. Click a library tile to paint it
 into the cell you're editing; the ones you used last come first. Tick Interactable to
 give the tile a text; in edit mode these tiles have a "!" in their corner.
+
+**Top layer:** every tile can have a second layer that is drawn above players,
+such as a roof or a treetop, and its colors can be partly transparent. It doesn't
+change where players can walk. A covered player still shows as an outline. With
+"Hide when player underneath", the layer disappears for a player standing under it,
+together with all the ones connected to it that have this set too. While you paint
+on the top layer, library tiles only add their own top layer. On the bottom layer
+they paint the whole tile, but keep the roof that is there unless they have one.
 
 ## How it works
 
@@ -179,7 +187,8 @@ server/
 src/
   game/GameClient.ts WebSocket connection, world state, UI store
   game/GameView.ts   canvas loop: input, movement, camera, rendering
-  game/sprites.ts    draws the player from assets/Mage-Red.png
+  game/sprites.ts    draws the player and its outline from assets/Mage-Red.png
+  game/roofs.ts      which top layers are hidden above the player
   game/pixelText.ts  pixel font for text inside the world
   game/interactionArt.ts  speech bubble and interaction indicator
   ui/                React login screen, HUD and tile editor
