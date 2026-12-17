@@ -20,7 +20,7 @@ export const MESSAGES: Record<Language, Record<MessageId, string>> = { de, en };
 /** The static pages in public/. */
 export const LEGAL_PAGES: Record<Language, { privacy: string; terms: string }> =
   {
-    de: { privacy: "/datenschutz.html", terms: "/nutzungsbedingungen.html" },
+    de: { privacy: "/de/privacy.html", terms: "/de/terms.html" },
     en: { privacy: "/privacy.html", terms: "/terms.html" },
   };
 

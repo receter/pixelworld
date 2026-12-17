@@ -37,7 +37,7 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 **Languages.** All texts players see are in `src/i18n/en.ts` and `de.ts` and shown with react-intl; ids are type-checked, so a missing translation doesn't compile. The server never sends sentences, only an `ErrorCode`, whose text is the message `notice.<code>`.
 
-**Legal pages.** The privacy policy and terms are static pages in `public/`, each in German (`datenschutz.html`, `nutzungsbedingungen.html`) and English (`privacy.html`, `terms.html`). Change both languages together. The privacy policy lists exactly what is stored, so update it when a feature stores, logs or shares something new about players.
+**Legal pages.** The privacy policy and terms are static pages in `public/`, each in English (`privacy.html`, `terms.html`) and German (the same names in `de/`). URLs are always English, whatever the language of the page. Change both languages together. The privacy policy lists exactly what is stored, so update it when a feature stores, logs or shares something new about players.
 
 **Client state.** `GameClient` owns the socket and the client's copy of the world, and is created once in `App.tsx`. It has two kinds of state:
 
