@@ -108,6 +108,7 @@ server.listen(PORT, () => {
 function shutdown() {
   clearInterval(heartbeat);
   clearInterval(sessionCleanup);
+  game.savePositions();
   for (const ws of wss.clients) ws.close(1001, "Server shutting down");
   server.close();
   store.close();

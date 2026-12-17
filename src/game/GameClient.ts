@@ -2,6 +2,7 @@ import {
   type InteractionTarget,
   interactionTarget,
 } from "../../shared/interaction.ts";
+import { cellAt } from "../../shared/movement.ts";
 import {
   type ClientMessage,
   type Dir,
@@ -33,7 +34,11 @@ export interface Tile {
   canvas: HTMLCanvasElement;
 }
 
-/** A player as the renderer animates it: a tile position plus the step in progress. */
+/**
+ * A player as the renderer animates it. Positions are in world pixels. Other
+ * players move from `from` to their position between two messages; the local
+ * player is always exactly at its position.
+ */
 export interface Walker {
   id: number;
   name: string;
@@ -44,7 +49,12 @@ export interface Walker {
   fromY: number;
   moveStart: number;
   moveDuration: number;
-  steps: number;
+  /** How far they went since they last stood still, for the walking frames. */
+  walked: number;
+  movedAt: number;
+  /** Where they were in the last frame. */
+  lastX: number;
+  lastY: number;
 }
 
 export type Status = "loggedOut" | "connecting" | "online" | "reconnecting";
@@ -80,6 +90,7 @@ export interface UiState {
   layer: Layer;
   /** Whether a new top layer gets hideWhenUnder. Kept for the same reason. */
   newTopHides: boolean;
+  /** The cell the player stands on. */
   position: Cell;
   library: LibraryItem[];
   playerCount: number;
@@ -93,6 +104,8 @@ const SESSION_KEY = "pixelworld.session";
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000];
 /** While painting, a cell is sent to the server at most this often. */
 const EDIT_INTERVAL_MS = 100;
+/** Other players jump over distances longer than this, in world pixels. */
+const MAX_GLIDE = 100;
 
 export const tileKey = (x: number, y: number) => `${x},${y}`;
 
@@ -115,6 +128,8 @@ export class GameClient {
   /** Texts showing in the world right now. The server adds and removes them. */
   readonly texts = new Map<number, WorldText>();
   me: Walker | null = null;
+  /** What the server knows about our position, or will soon. */
+  private synced: Pick<PlayerState, "x" | "y" | "dir"> | null = null;
   tileSize = 32;
   /** Pixels at the right edge covered by the tile editor (CSS px). */
   rightInset = 0;
@@ -376,15 +391,10 @@ export class GameClient {
         return this.onPlayerMoved(message);
       case "position":
         if (this.me) {
-          Object.assign(this.me, {
-            x: message.x,
-            y: message.y,
-            fromX: message.x,
-            fromY: message.y,
-            dir: message.dir,
-            moveStart: 0,
-          });
-          this.setUi({ position: { x: message.x, y: message.y } });
+          const { x, y, dir } = message;
+          Object.assign(this.me, { x, y, fromX: x, fromY: y, dir });
+          this.synced = { x, y, dir };
+          this.updateCell();
         }
         return;
       case "textShown":
@@ -439,6 +449,8 @@ export class GameClient {
       this.others.set(player.id, walkerFrom(player));
     }
     this.me = walkerFrom(message.you);
+    const { x, y, dir } = message.you;
+    this.synced = { x, y, dir };
     this.usedTiles = []; // the server's order already includes them
     this.setUi({
       status: "online",
@@ -448,7 +460,7 @@ export class GameClient {
       hasGoogle: message.hasGoogle,
       world: message.world,
       library: message.library,
-      position: { x: message.you.x, y: message.you.y },
+      position: cellAt(message.you, this.tileSize),
       playerCount: this.others.size + 1,
       tilesVersion: this.ui.tilesVersion + 1,
     });
@@ -486,24 +498,17 @@ export class GameClient {
     const walker = this.others.get(message.id);
     if (!walker) return;
     const now = performance.now();
-    const distance =
-      Math.abs(message.x - walker.x) + Math.abs(message.y - walker.y);
-    if (distance === 1) {
-      // Start the step from wherever the sprite is drawn right now.
-      const [rx, ry] = walkerPosition(walker, now);
-      walker.fromX = rx;
-      walker.fromY = ry;
-      // Match the animation to how fast they are actually moving.
-      walker.moveDuration = Math.min(
-        220,
-        Math.max(100, now - walker.moveStart),
-      );
-      walker.moveStart = now;
-      walker.steps++;
-    } else if (distance > 1) {
+    const distance = Math.hypot(message.x - walker.x, message.y - walker.y);
+    if (distance > MAX_GLIDE) {
       walker.fromX = message.x;
       walker.fromY = message.y;
-      walker.moveStart = 0;
+    } else if (distance > 0) {
+      // Go there from wherever the sprite is drawn right now, for about as long
+      // as it takes until the next message.
+      [walker.fromX, walker.fromY] = walkerPosition(walker, now);
+      const gap = now - walker.moveStart;
+      walker.moveDuration = gap < 150 ? Math.max(50, gap) : 60;
+      walker.moveStart = now;
     }
     walker.x = message.x;
     walker.y = message.y;
@@ -549,23 +554,38 @@ export class GameClient {
 
   // Player actions
 
-  /** Called by the game loop when the local player starts a step. */
-  stepTo(x: number, y: number, dir: Dir) {
-    this.send({ t: "move", x, y, dir });
-    this.setUi({ position: { x, y } });
+  /** Tells the server where the player is and looks, if that changed. */
+  syncPlayer() {
+    if (!this.me) return;
+    const { x, y, dir } = this.me;
+    if (x !== this.synced?.x || y !== this.synced.y) {
+      this.send({ t: "move", x, y, dir });
+    } else if (dir !== this.synced.dir) {
+      this.send({ t: "face", dir });
+    }
+    this.synced = { x, y, dir };
   }
 
-  face(dir: Dir) {
-    this.send({ t: "face", dir });
+  /** Call after moving the player. */
+  updateCell() {
+    if (!this.me) return;
+    const cell = cellAt(this.me, this.tileSize);
+    const { x, y } = this.ui.position;
+    if (cell.x !== x || cell.y !== y) this.setUi({ position: cell });
   }
 
   /** What the player could interact with from where they stand and look. */
   getInteractionTarget(): InteractionTarget | null {
-    return this.me && interactionTarget(this.me, (x, y) => this.getTile(x, y));
+    return (
+      this.me &&
+      interactionTarget(this.me, this.tileSize, (x, y) => this.getTile(x, y))
+    );
   }
 
   interact() {
-    if (this.getInteractionTarget()) this.send({ t: "interact" });
+    if (!this.getInteractionTarget()) return;
+    this.syncPlayer(); // the server finds the target from where we are now
+    this.send({ t: "interact" });
   }
 
   /** Closes the texts we triggered, for everyone. */
@@ -732,23 +752,18 @@ function walkerFrom(player: PlayerState): Walker {
     fromX: player.x,
     fromY: player.y,
     moveStart: 0,
-    moveDuration: 200,
-    steps: 0,
+    moveDuration: 0,
+    walked: 0,
+    movedAt: 0,
+    lastX: player.x,
+    lastY: player.y,
   };
 }
 
-/** Where a walker is drawn at `now`, in tile units, and how far into its step it is. */
-export function walkerPosition(
-  walker: Walker,
-  now: number,
-): [number, number, number] {
-  const t =
-    walker.moveDuration > 0
-      ? Math.min(1, Math.max(0, (now - walker.moveStart) / walker.moveDuration))
-      : 1;
-  return [
-    walker.fromX + (walker.x - walker.fromX) * t,
-    walker.fromY + (walker.y - walker.fromY) * t,
-    t,
-  ];
+/** Where a walker is at `now`, in world pixels that aren't rounded yet. */
+export function walkerPosition(walker: Walker, now: number): [number, number] {
+  const { fromX, fromY, moveDuration, moveStart, x, y } = walker;
+  if (now >= moveStart + moveDuration) return [x, y];
+  const t = Math.max(0, (now - moveStart) / moveDuration);
+  return [fromX + (x - fromX) * t, fromY + (y - fromY) * t];
 }

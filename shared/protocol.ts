@@ -1,19 +1,24 @@
 // Messages exchanged over the WebSocket between browser and server.
 // Imported by both sides, so keep this file free of runtime dependencies.
 
-export type Dir = "up" | "down" | "left" | "right";
+export type Side = "up" | "down" | "left" | "right";
+
+/** Where a player walks and looks. */
+export type Dir = Side | "upLeft" | "upRight" | "downLeft" | "downRight";
 
 export const DIR_DELTA: Record<Dir, { dx: number; dy: number }> = {
   up: { dx: 0, dy: -1 },
   down: { dx: 0, dy: 1 },
   left: { dx: -1, dy: 0 },
   right: { dx: 1, dy: 0 },
+  upLeft: { dx: -1, dy: -1 },
+  upRight: { dx: 1, dy: -1 },
+  downLeft: { dx: -1, dy: 1 },
+  downRight: { dx: 1, dy: 1 },
 };
 
 export function isDir(value: unknown): value is Dir {
-  return (
-    value === "up" || value === "down" || value === "left" || value === "right"
-  );
+  return typeof value === "string" && Object.hasOwn(DIR_DELTA, value);
 }
 
 /** The origin tile always exists and is always walkable: it is where everyone spawns. */
@@ -85,6 +90,7 @@ export interface LibraryItem {
 export interface PlayerState {
   id: number;
   name: string;
+  /** In world pixels, unlike the cells of tiles and texts. See HITBOX. */
   x: number;
   y: number;
   dir: Dir;
@@ -100,6 +106,7 @@ export type ClientMessage =
   /** Add that Google account to the player who is logged in. */
   | { t: "connectGoogle" }
   | { t: "logout" }
+  /** Sent several times per second, and whenever the direction changes. */
   | { t: "move"; x: number; y: number; dir: Dir }
   | { t: "face"; dir: Dir }
   /** The server works out the target from the player's position and facing. */

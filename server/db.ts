@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS positions (
   x        INTEGER NOT NULL,
   y        INTEGER NOT NULL,
   dir      TEXT    NOT NULL,
+  pixel_x  INTEGER,
+  pixel_y  INTEGER,
   PRIMARY KEY (user_id, world_id)
 );
 `;
@@ -139,9 +141,13 @@ interface LibraryRow extends TopColumns {
 }
 
 interface PositionRow {
+  /** The cell. */
   x: number;
   y: number;
   dir: Dir;
+  /** The exact position. Null if it was saved when players moved by cells. */
+  pixel_x: number | null;
+  pixel_y: number | null;
 }
 
 const toBase64 = (bytes: Uint8Array) =>
@@ -168,6 +174,8 @@ export class Store {
       this.addMissingColumn(table, "top_pixels", "BLOB");
       this.addMissingColumn(table, "top_hide", "INTEGER");
     }
+    this.addMissingColumn("positions", "pixel_x", "INTEGER");
+    this.addMissingColumn("positions", "pixel_y", "INTEGER");
     this.addMissingColumn("users", "google_id", "TEXT");
     this.addMissingColumn("users", "blocked_at", "INTEGER");
     this.db.exec(
@@ -463,7 +471,8 @@ export class Store {
   getPosition(userId: number, worldId: number): PositionRow | undefined {
     return this.db
       .prepare(
-        "SELECT x, y, dir FROM positions WHERE user_id = ? AND world_id = ?",
+        `SELECT x, y, dir, pixel_x, pixel_y FROM positions
+         WHERE user_id = ? AND world_id = ?`,
       )
       .get(userId, worldId) as PositionRow | undefined;
   }
@@ -471,11 +480,14 @@ export class Store {
   savePosition(userId: number, worldId: number, pos: PositionRow) {
     this.db
       .prepare(
-        `INSERT INTO positions (user_id, world_id, x, y, dir) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO positions
+           (user_id, world_id, x, y, dir, pixel_x, pixel_y)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id, world_id) DO UPDATE SET
-           x = excluded.x, y = excluded.y, dir = excluded.dir`,
+           x = excluded.x, y = excluded.y, dir = excluded.dir,
+           pixel_x = excluded.pixel_x, pixel_y = excluded.pixel_y`,
       )
-      .run(userId, worldId, pos.x, pos.y, pos.dir);
+      .run(userId, worldId, pos.x, pos.y, pos.dir, pos.pixel_x, pos.pixel_y);
   }
 }
 

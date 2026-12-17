@@ -1,5 +1,11 @@
-import { DIR_DELTA } from "../../shared/protocol.ts";
 import { type Cell, type Tile, tileKey } from "./GameClient.ts";
+
+const SIDES = [
+  [0, -1],
+  [0, 1],
+  [-1, 0],
+  [1, 0],
+];
 
 /**
  * The cells whose top layer isn't drawn while the player stands on `start`: the
@@ -17,7 +23,7 @@ export function hiddenRoof(
     const key = tileKey(x, y);
     if (hidden.has(key) || !tiles.get(key)?.top?.hideWhenUnder) continue;
     hidden.add(key);
-    for (const { dx, dy } of Object.values(DIR_DELTA)) {
+    for (const [dx, dy] of SIDES) {
       stack.push({ x: x + dx, y: y + dy });
     }
   }

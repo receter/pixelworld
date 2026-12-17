@@ -44,7 +44,9 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 - `UiState` is immutable and read by React through `useSyncExternalStore`.
 - `tiles`, `others` and `me` are mutable and read directly by the canvas. React only learns about tile changes through the `tilesVersion` counter.
 
-**Canvas.** `GameView` runs the game loop: input, movement, camera and drawing. The local player moves immediately and the server sends a `position` message if it rejects a step.
+**Canvas.** `GameView` runs the game loop: input, camera and drawing.
+
+**Movement.** Players are at whole world pixels, everything else (tiles, texts, interaction targets) at cells; `cellAt` converts. A player's position is the center of their hitbox, around the feet. `Walking` moves the local player immediately, one pixel and one axis at a time, and reports the position every 50 ms and before every change of direction. The server relies on that: `canMove` accepts a move only if a way exists that never goes back, and answers others with a `position` message. Both sides use the rules in `shared/movement.ts`, so change collisions only there. Positions are saved every few seconds and when a player leaves, not on every move.
 
 **Live editing.** The tile editor has no draft: `GameClient.editTile` changes the local tile immediately and sends it, throttled per cell. The server broadcasts edits to everyone including the sender, with `by` set to the editor's player id. Until our own edit has come back, changes to that cell by others are ignored, because the server applies ours last. This keeps all clients on the same final tile, and edits not confirmed before a connection drop are sent again after reconnecting.
 

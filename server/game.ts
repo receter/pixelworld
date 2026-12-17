@@ -2,6 +2,13 @@ import type { WebSocket } from "ws";
 
 import { interactionTarget } from "../shared/interaction.ts";
 import {
+  canMove,
+  cellAt,
+  cellCenter,
+  type IsSolid,
+  RUN_SPEED,
+} from "../shared/movement.ts";
+import {
   type ClientMessage,
   type Dir,
   type ErrorCode,
@@ -24,9 +31,12 @@ import type { GoogleAuth } from "./google.ts";
 
 const AUTH_TIMEOUT_MS = 60_000;
 const MAX_FAILED_LOGINS = 5;
-// Movement token bucket: short bursts are fine (network jitter), sustained speed is capped.
-const MOVE_BURST = 4;
-const MOVE_REFILL_MS = 80;
+// Movement token bucket in world pixels: short bursts are fine (network jitter),
+// sustained speed is capped a bit above running.
+const MOVE_BURST = RUN_SPEED;
+const MOVE_REFILL_PER_MS = (RUN_SPEED * 1.25) / 1000;
+/** Players move many times per second, so positions aren't saved every time. */
+const SAVE_POSITION_MS = 5000;
 // Texts stay long enough to read: a base time plus some for every character.
 const TEXT_BASE_MS = 3000;
 const TEXT_MS_PER_CHARACTER = 60;
@@ -41,6 +51,7 @@ interface Client {
   player?: PlayerState;
   moveBudget: number;
   moveBudgetAt: number;
+  positionSavedAt: number;
   failedLogins: number;
 }
 
@@ -113,13 +124,6 @@ function parseInteraction(value: unknown): Interaction | null | undefined {
   return text.length <= MAX_INTERACTION_TEXT ? { kind, text } : undefined;
 }
 
-function dirBetween(dx: number, dy: number): Dir {
-  if (dx === 1) return "right";
-  if (dx === -1) return "left";
-  if (dy === -1) return "up";
-  return "down";
-}
-
 export class GameServer {
   private readonly store: Store;
   private readonly google: GoogleAuth;
@@ -139,6 +143,7 @@ export class GameServer {
       googleTicket,
       moveBudget: MOVE_BURST,
       moveBudgetAt: Date.now(),
+      positionSavedAt: 0,
       failedLogins: 0,
     };
 
@@ -187,7 +192,7 @@ export class GameServer {
 
     switch (message.t) {
       case "move":
-        return this.move(client, message.x, message.y);
+        return this.move(client, message.x, message.y, message.dir);
       case "face":
         return this.face(client, message.dir);
       case "interact":
@@ -388,13 +393,10 @@ export class GameServer {
       }
     }
 
-    const saved = this.store.getPosition(user.id, world.id);
     const player: PlayerState = {
       id: user.id,
       name: user.name,
-      x: saved?.x ?? ORIGIN.x,
-      y: saved?.y ?? ORIGIN.y,
-      dir: saved && isDir(saved.dir) ? saved.dir : "down",
+      ...this.startPosition(user.id, world),
     };
 
     client.user = { id: user.id, name: user.name };
@@ -418,6 +420,37 @@ export class GameServer {
     console.log(`[game] ${user.name} joined ${world.name}`);
   }
 
+  private startPosition(userId: number, world: WorldRow) {
+    const saved = this.store.getPosition(userId, world.id);
+    const dir: Dir = saved && isDir(saved.dir) ? saved.dir : "down";
+    if (saved && saved.pixel_x !== null && saved.pixel_y !== null) {
+      return { x: saved.pixel_x, y: saved.pixel_y, dir };
+    }
+    return { ...cellCenter(saved ?? ORIGIN, world.tile_size), dir };
+  }
+
+  private savePosition(client: Client) {
+    const { dir, id, x, y } = client.player!;
+    const { world } = client.room!;
+    client.positionSavedAt = Date.now();
+    this.store.savePosition(id, world.id, {
+      ...cellAt({ x, y }, world.tile_size),
+      dir,
+      pixel_x: x,
+      pixel_y: y,
+    });
+  }
+
+  /** Call before closing the database. */
+  savePositions() {
+    for (const room of this.rooms.values()) {
+      for (const client of room.clients) {
+        // A deleted player can still be connected for a moment.
+        if (this.store.isActiveUser(client.user!.id)) this.savePosition(client);
+      }
+    }
+  }
+
   /** Disconnects players who were blocked or deleted while playing. */
   removeInactivePlayers() {
     for (const room of this.rooms.values()) {
@@ -438,29 +471,33 @@ export class GameServer {
     const { room, player, user } = client;
     if (!room || !player || !user || !room.clients.has(client)) return;
     room.clients.delete(client);
+    if (this.store.isActiveUser(user.id)) this.savePosition(client);
     room.broadcast({ t: "playerLeft", id: player.id });
     console.log(`[game] ${user.name} left ${room.world.name}`);
   }
 
   // Movement
 
-  private move(client: Client, x: unknown, y: unknown) {
+  private move(client: Client, x: unknown, y: unknown, dir: unknown) {
     const room = client.room!;
     const player = client.player!;
 
     const now = Date.now();
     client.moveBudget = Math.min(
       MOVE_BURST,
-      client.moveBudget + (now - client.moveBudgetAt) / MOVE_REFILL_MS,
+      client.moveBudget + (now - client.moveBudgetAt) * MOVE_REFILL_PER_MS,
     );
     client.moveBudgetAt = now;
 
+    const distance =
+      Number.isInteger(x) && Number.isInteger(y)
+        ? Math.hypot((x as number) - player.x, (y as number) - player.y)
+        : Infinity;
+    const to = { x: x as number, y: y as number };
     const valid =
-      isCoord(x) &&
-      isCoord(y) &&
-      Math.abs(x - player.x) + Math.abs(y - player.y) === 1 &&
-      client.moveBudget >= 1 &&
-      this.store.isWalkable(room.world.id, x, y);
+      isDir(dir) &&
+      distance <= client.moveBudget &&
+      canMove(player, to, room.world.tile_size, this.solidCells(room));
 
     if (!valid) {
       send(client, {
@@ -472,22 +509,32 @@ export class GameServer {
       return;
     }
 
-    client.moveBudget -= 1;
-    player.dir = dirBetween(x - player.x, y - player.y);
-    player.x = x;
-    player.y = y;
-    this.store.savePosition(player.id, room.world.id, player);
-    room.broadcast(
-      { t: "playerMoved", id: player.id, x, y, dir: player.dir },
-      client,
-    );
+    client.moveBudget -= distance;
+    Object.assign(player, to, { dir });
+    if (now - client.positionSavedAt > SAVE_POSITION_MS) {
+      this.savePosition(client);
+    }
+    room.broadcast({ t: "playerMoved", id: player.id, ...to, dir }, client);
+  }
+
+  /** Checking one move looks at the same few cells again and again. */
+  private solidCells(room: Room): IsSolid {
+    const known = new Map<string, boolean>();
+    return (x, y) => {
+      const key = `${x},${y}`;
+      let solid = known.get(key);
+      if (solid === undefined) {
+        solid = !this.store.isWalkable(room.world.id, x, y);
+        known.set(key, solid);
+      }
+      return solid;
+    };
   }
 
   private face(client: Client, dir: unknown) {
     const player = client.player!;
     if (!isDir(dir) || dir === player.dir) return;
     player.dir = dir;
-    this.store.savePosition(player.id, client.room!.world.id, player);
     client.room!.broadcast(
       { t: "playerMoved", id: player.id, x: player.x, y: player.y, dir },
       client,
@@ -496,8 +543,10 @@ export class GameServer {
 
   private interact(client: Client) {
     const room = client.room!;
-    const target = interactionTarget(client.player!, (x, y) =>
-      this.store.getTileRules(room.world.id, x, y),
+    const target = interactionTarget(
+      client.player!,
+      room.world.tile_size,
+      (x, y) => this.store.getTileRules(room.world.id, x, y),
     );
     if (!target) return;
     const text = target.interaction.text.trim() || "...";

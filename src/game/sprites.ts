@@ -11,7 +11,19 @@ export const FRAME_SIZE = 32;
 /** Where the hat starts, from the top of the frame. */
 export const HEAD_TOP = 5;
 
-const ROWS: Record<Dir, number> = { down: 0, right: 2, up: 4, left: 6 };
+/** The middle of the feet in the frame: this is at the player's position. */
+export const FEET = { x: 16, y: 21 } as const;
+
+const ROWS: Record<Dir, number> = {
+  down: 0,
+  downRight: 1,
+  right: 2,
+  upRight: 3,
+  up: 4,
+  upLeft: 5,
+  left: 6,
+  downLeft: 7,
+};
 const COLUMNS = { stand: 0, between: 1, stepA: 2, stepB: 3 };
 
 export type Frame = keyof typeof COLUMNS;

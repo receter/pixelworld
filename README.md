@@ -143,8 +143,8 @@ the same for everyone else.
 
 ## Controls
 
-**Play mode:** arrow keys or WASD walk, tap a direction to turn in place,
-hold Shift to run. `F` interacts: a small `F` key shows where that is possible.
+**Play mode:** arrow keys or WASD walk, two of them at once diagonally. Tap a
+direction to turn in place, hold Shift to run. `F` interacts: a small `F` key shows where that is possible.
 Tiles you can't walk on are used by facing them, walkable ones by standing on
 them, and the one you face comes first. The text it shows is visible to everyone
 for a few seconds, or until the player who triggered it presses `Esc`. Mouse
@@ -175,6 +175,7 @@ they paint the whole tile, but keep the roof that is there unless they have one.
 ```
 shared/protocol.ts   message types used by both sides
 shared/interaction.ts  which tile a player can interact with
+shared/movement.ts   walking speed, hitbox and collisions
 server/
   index.ts           HTTP server (serves dist/), WebSocket on /ws, heartbeat
   game.ts            login, rooms per world, movement and edit validation
@@ -186,7 +187,8 @@ server/
   manage-player.ts   CLI for blocking and deleting players
 src/
   game/GameClient.ts WebSocket connection, world state, UI store
-  game/GameView.ts   canvas loop: input, movement, camera, rendering
+  game/GameView.ts   canvas loop: input, camera, rendering
+  game/Walking.ts    moves the local player
   game/sprites.ts    draws the player and its outline from assets/Mage-Red.png
   game/roofs.ts      which top layers are hidden above the player
   game/pixelText.ts  pixel font for text inside the world
@@ -196,8 +198,8 @@ src/
 public/              privacy policy and terms of use in both languages
 ```
 
-The server decides what is valid: it checks that each step goes to a
-neighbouring walkable tile, and sends a correction otherwise. Tiles travel as
+The server decides what is valid: it checks that there is a free way to each new
+position and that nobody is too fast, and sends a correction otherwise. Tiles travel as
 base64 RGBA (32×32×4 bytes), compressed by WebSocket deflate, and are stored as
 blobs. The client predicts its own movement so walking feels instant. The
 origin tile always stays walkable and can't be removed, so there is always a
@@ -206,7 +208,8 @@ place to spawn.
 Everything in the world shares one resolution: the pixels of that world's tiles,
 whatever its tile size. The client draws the scene at one canvas pixel per world
 pixel, always at whole positions, and then scales it up in one step. Characters
-keep their own size and are centred on their tile.
+keep their own size. They walk freely, pixel by pixel, and bump into things with a
+small area around their feet.
 
 Logging in returns a session token that the browser keeps, so a reload or a
 dropped connection resumes without asking for the password again. Logging in

@@ -1,4 +1,5 @@
-import { type Dir, DIR_DELTA } from "../../shared/protocol.ts";
+import { cellAt } from "../../shared/movement.ts";
+import { type Dir, DIR_DELTA, type Side } from "../../shared/protocol.ts";
 import { isTyping } from "./dom.ts";
 import {
   type Cell,
@@ -19,15 +20,19 @@ import { hiddenRoof } from "./roofs.ts";
 import {
   drawCharacter,
   drawOutline,
+  FEET,
   type Frame,
   FRAME_SIZE,
   HEAD_TOP,
 } from "./sprites.ts";
+import { Walking } from "./Walking.ts";
 
-const WALK_MS = 200;
-const RUN_MS = 115;
-/** Tapping a new direction turns in place; holding it this long starts walking. */
-const TURN_MS = 90;
+/** One foot forward, legs together, the other foot, legs together again. */
+const WALK_CYCLE: Frame[] = ["stepA", "between", "stepB", "between"];
+/** World pixels walked per frame of the cycle. */
+const STRIDE = 16;
+/** Without moving for this long, a player stands still. */
+const STAND_MS = 100;
 const PAN_SPEED = 700; // CSS px per second, edit mode arrow keys
 const DRAG_THRESHOLD = 4;
 const MIN_ZOOM = 1;
@@ -48,7 +53,7 @@ interface PlacedWalker {
   sy: number;
 }
 
-const KEY_DIRS: Record<string, Dir> = {
+const KEY_SIDES: Record<string, Side> = {
   ArrowUp: "up",
   ArrowDown: "down",
   ArrowLeft: "left",
@@ -97,11 +102,12 @@ export class GameView {
   private lastSelected: Cell | null = null;
 
   // Input
-  private held = new Map<Dir, number>();
+  private readonly walking: Walking;
+  /** The last one pressed is at the end. */
+  private readonly held = new Set<Side>();
   private shift = false;
-  private turnUntil = 0;
   /** The last direction pressed, kept until the game loop has acted on it, so taps shorter than a frame still count. */
-  private tap: Dir | null = null;
+  private tap: Side | null = null;
   private pointer: {
     id: number;
     startX: number;
@@ -125,6 +131,7 @@ export class GameView {
     mask.height = FRAME_SIZE;
     this.mask = mask.getContext("2d")!;
     this.client = client;
+    this.walking = new Walking(client);
 
     this.resize();
     // Stored in CSS pixels so it survives moving to a screen with another pixel ratio.
@@ -203,24 +210,15 @@ export class GameView {
     };
   }
 
-  /** The top left world pixel of the tile a walker is on, and its step progress. */
-  private walkerPixel(walker: Walker, now: number): [number, number, number] {
-    const [x, y, t] = walkerPosition(walker, now);
-    const ts = this.client.tileSize;
-    return [Math.round(x * ts), Math.round(y * ts), t];
-  }
-
-  private playerCenter(now: number): [number, number] {
+  private playerCenter(): [number, number] {
     const me = this.client.me;
     if (!me) return [0, 0];
-    // Based on the rounded position, so the player never jitters on screen.
-    const [x, y] = this.walkerPixel(me, now);
-    const half = this.client.tileSize / 2;
-    return [x + half, y + half];
+    // The middle of the character, not of the feet.
+    return [me.x, me.y + FRAME_SIZE / 2 - FEET.y];
   }
 
   private snapCameraToPlayer() {
-    [this.camX, this.camY] = this.playerCenter(performance.now());
+    [this.camX, this.camY] = this.playerCenter();
   }
 
   private setZoom(zoom: number, anchorX?: number, anchorY?: number) {
@@ -246,14 +244,14 @@ export class GameView {
   private onKeyDown(e: KeyboardEvent) {
     if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     this.shift = e.shiftKey;
-    const dir = KEY_DIRS[e.code];
-    if (dir) {
+    const side = KEY_SIDES[e.code];
+    if (side) {
       e.preventDefault();
       if (!e.repeat) {
-        // Re-insert so the most recently pressed direction wins.
-        this.held.delete(dir);
-        this.held.set(dir, performance.now());
-        this.tap = dir;
+        // Re-insert so the most recently pressed side wins.
+        this.held.delete(side);
+        this.held.add(side);
+        this.tap = side;
       }
       return;
     }
@@ -286,14 +284,22 @@ export class GameView {
 
   private onKeyUp(e: KeyboardEvent) {
     this.shift = e.shiftKey;
-    const dir = KEY_DIRS[e.code];
-    if (dir) this.held.delete(dir);
+    const side = KEY_SIDES[e.code];
+    if (side) this.held.delete(side);
   }
 
+  /** Two keys make a diagonal. Of opposite keys, the last one pressed counts. */
   private heldDir(): Dir | undefined {
-    let last: Dir | undefined;
-    for (const dir of this.held.keys()) last = dir;
-    return last;
+    let dx = 0;
+    let dy = 0;
+    for (const side of this.held) {
+      if (DIR_DELTA[side].dx) dx = DIR_DELTA[side].dx;
+      else dy = DIR_DELTA[side].dy;
+    }
+    const dirs = Object.keys(DIR_DELTA) as Dir[];
+    return dirs.find(
+      (dir) => DIR_DELTA[dir].dx === dx && DIR_DELTA[dir].dy === dy,
+    );
   }
 
   // Pointer, edit mode only: click selects a cell, drag pans (right/middle drag always pans)
@@ -376,8 +382,10 @@ export class GameView {
     this.lastSelected = ui.selected;
 
     if (!me) return;
+    this.countSteps(now);
 
     if (ui.mode === "edit") {
+      this.walking.stop(now);
       this.tap = null; // arrow keys pan the camera here, they shouldn't walk later
       const dir = this.heldDir();
       if (dir) {
@@ -391,10 +399,12 @@ export class GameView {
       return;
     }
 
-    this.updateWalking(me, now);
+    const dir = this.heldDir() ?? this.tap ?? undefined;
+    this.tap = null;
+    this.walking.update(me, dir, this.shift, now, dt);
 
     // Play mode: the camera follows the player, gliding back after edit mode.
-    const [px, py] = this.playerCenter(now);
+    const [px, py] = this.playerCenter();
     if (this.glide) {
       this.followGlide(px, py, now);
     } else {
@@ -426,48 +436,25 @@ export class GameView {
     if (t >= 1) this.glide = null;
   }
 
-  private updateWalking(me: Walker, now: number) {
-    const stepEnd = me.moveStart + me.moveDuration;
-    const moving = now < stepEnd;
-    if (moving) return;
-    const justArrived = me.fromX !== me.x || me.fromY !== me.y;
-    if (justArrived) {
-      me.fromX = me.x;
-      me.fromY = me.y;
-    }
+  private allWalkers(): Walker[] {
+    const { me, others } = this.client;
+    return me ? [...others.values(), me] : [...others.values()];
+  }
 
-    const dir = this.heldDir() ?? this.tap;
-    this.tap = null;
-    if (!dir) return;
-
-    // From a standstill, a new direction first turns the player around.
-    if (!justArrived && dir !== me.dir) {
-      me.dir = dir;
-      this.client.face(dir);
-      this.turnUntil = now + TURN_MS;
-      return;
-    }
-    if (now < this.turnUntil) return;
-
-    const tx = me.x + DIR_DELTA[dir].dx;
-    const ty = me.y + DIR_DELTA[dir].dy;
-    if (!this.client.isWalkable(tx, ty)) {
-      if (dir !== me.dir) {
-        me.dir = dir;
-        this.client.face(dir);
+  /** Measures how far everyone went, which decides how their legs are drawn. */
+  private countSteps(now: number) {
+    for (const walker of this.allWalkers()) {
+      const [x, y] = walkerPosition(walker, now);
+      const distance = Math.hypot(x - walker.lastX, y - walker.lastY);
+      if (distance > 0) {
+        walker.walked += distance;
+        walker.movedAt = now;
+      } else if (now - walker.movedAt > STAND_MS) {
+        walker.walked = 0;
       }
-      return;
+      walker.lastX = x;
+      walker.lastY = y;
     }
-    // Chain steps back to back so holding a key walks without hitches.
-    me.moveStart = justArrived && now - stepEnd < 50 ? stepEnd : now;
-    me.moveDuration = this.shift ? RUN_MS : WALK_MS;
-    me.fromX = me.x;
-    me.fromY = me.y;
-    me.x = tx;
-    me.y = ty;
-    me.dir = dir;
-    me.steps++;
-    this.client.stepTo(tx, ty, dir);
   }
 
   /** Glides the camera so the selected cell isn't hidden behind the editor. */
@@ -521,7 +508,7 @@ export class GameView {
       scene.drawImage(canvas, ox + x * ts, oy + y * ts);
     }
 
-    const walkers = this.placeWalkers(now, ox, oy, ts);
+    const walkers = this.placeWalkers(now, ox, oy);
     for (const { walker, frame, sx, sy } of walkers) {
       drawCharacter(scene, walker.dir, frame, sx, sy);
     }
@@ -573,13 +560,14 @@ export class GameView {
   private hiddenTops(): Set<string> {
     const { me, tiles } = this.client;
     const { layer, mode, selected, tilesVersion } = this.client.getSnapshot();
+    const cell = me && cellAt(me, this.client.tileSize);
     // While painting a roof it has to be visible, even from inside the house.
     const paintingTop = mode === "edit" && selected && layer === "top";
     const key =
-      me && !paintingTop ? `${tilesVersion} ${tileKey(me.x, me.y)}` : "";
+      cell && !paintingTop ? `${tilesVersion} ${tileKey(cell.x, cell.y)}` : "";
     if (this.roof.for !== key) {
       this.roof = {
-        hidden: me && key ? hiddenRoof(tiles, me) : new Set(),
+        hidden: cell && key ? hiddenRoof(tiles, cell) : new Set(),
         for: key,
       };
     }
@@ -668,44 +656,36 @@ export class GameView {
     ts: number,
   ) {
     const { me } = this.client;
-    if (!me || now < me.moveStart + me.moveDuration) return;
+    if (!me) return;
     const target = this.client.getInteractionTarget();
     if (!target) return;
     for (const { x, y } of this.client.texts.values()) {
       if (x === target.x && y === target.y) return;
     }
 
-    const x = ox + target.x * ts + Math.round((ts - KEY_WIDTH) / 2);
-    const standing = target.x === me.x && target.y === me.y;
-    const headTop = Math.round((ts - FRAME_SIZE) / 2) + HEAD_TOP;
-    const y = standing
-      ? headTop - KEY_HEIGHT - 2
-      : Math.round((ts - KEY_HEIGHT) / 2);
+    const cell = cellAt(me, ts);
+    const standing = target.x === cell.x && target.y === cell.y;
+    const centerX = standing ? me.x : target.x * ts + Math.round(ts / 2);
+    const top = standing
+      ? me.y - FEET.y + HEAD_TOP - KEY_HEIGHT - 2
+      : target.y * ts + Math.round((ts - KEY_HEIGHT) / 2);
+    const left = centerX - Math.round(KEY_WIDTH / 2);
     const bob = Math.floor(now / 400) % 2;
-    drawKey(this.scene, INTERACT_KEY, x, oy + target.y * ts + y - bob);
+    drawKey(this.scene, INTERACT_KEY, ox + left, oy + top - bob);
   }
 
   /** All characters in drawing order: the ones further down cover the others. */
-  private placeWalkers(
-    now: number,
-    ox: number,
-    oy: number,
-    ts: number,
-  ): PlacedWalker[] {
-    const walkers = [...this.client.others.values()];
-    if (this.client.me) walkers.push(this.client.me);
-    // Characters keep their own size and are centred on the tile.
-    const inset = Math.round((ts - FRAME_SIZE) / 2);
-    return walkers
+  private placeWalkers(now: number, ox: number, oy: number): PlacedWalker[] {
+    return this.allWalkers()
       .map((walker) => {
-        const [x, y, t] = this.walkerPixel(walker, now);
-        const moving =
-          t < 1 && (walker.fromX !== walker.x || walker.fromY !== walker.y);
-        // Each step puts one foot forward, then brings the legs back together.
-        let frame: Frame = "stand";
-        if (moving && t >= 0.5) frame = "between";
-        else if (moving) frame = walker.steps % 2 === 0 ? "stepA" : "stepB";
-        return { walker, frame, sx: ox + x + inset, sy: oy + y + inset };
+        const [x, y] = walkerPosition(walker, now);
+        const step = Math.floor(walker.walked / STRIDE) % WALK_CYCLE.length;
+        return {
+          walker,
+          frame: walker.walked > 0 ? WALK_CYCLE[step] : ("stand" as const),
+          sx: ox + Math.round(x) - FEET.x,
+          sy: oy + Math.round(y) - FEET.y,
+        };
       })
       .sort((a, b) => a.sy - b.sy);
   }
