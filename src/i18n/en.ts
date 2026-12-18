@@ -43,6 +43,7 @@ export const en = {
   "help.walk": "<kbd>WASD</kbd> / arrows to walk",
   "help.run": "<kbd>Shift</kbd> to run",
   "help.interact": "<kbd>F</kbd> to interact",
+  "help.inventory": "<kbd>I</kbd> inventory",
   "help.editMode": "<kbd>T</kbd> edit mode",
 
   "editor.label": "Tile editor for cell {x}, {y}",
@@ -152,6 +153,12 @@ export const en = {
   "items.saveHint": "Changes the item wherever it lies",
   "items.drawFirst": "Draw something first",
   "items.nameFirst": "Give the item a name first",
+
+  "inventory.title": "Inventory",
+  "inventory.toggle": "Inventory (I)",
+  "inventory.empty": "Nothing yet. Pick items up with F.",
+  "inventory.drop": "Drop",
+  "inventory.dropHint": "Puts one on the cell you are standing on",
 
   "notice.malformed": "The server didn't understand this. Try reloading.",
   "notice.serverError": "Server error",

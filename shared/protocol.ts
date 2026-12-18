@@ -121,6 +121,12 @@ export interface PlacedItem {
   itemId: number;
 }
 
+/** How many of an item a player carries. */
+export interface InventoryEntry {
+  itemId: number;
+  count: number;
+}
+
 export interface PlayerState {
   id: number;
   name: string;
@@ -173,7 +179,9 @@ export type ClientMessage =
   /** Changes the item with this id, or creates one when it is null. */
   | ({ t: "itemSave"; id: number | null } & Omit<Item, "id">)
   | ({ t: "placeItem" } & PlacedItem)
-  | { t: "removeItem"; x: number; y: number };
+  | { t: "removeItem"; x: number; y: number }
+  /** Puts one of these where the player stands. */
+  | { t: "dropItem"; itemId: number };
 
 /** Why the server refused something. The client has a text for each language. */
 export type ErrorCode =
@@ -217,6 +225,8 @@ export type ServerMessage =
       library: LibraryItem[];
       items: Item[];
       placedItems: PlacedItem[];
+      /** In the order the player first picked them up. */
+      inventory: InventoryEntry[];
       players: PlayerState[];
       texts: WorldText[];
     }
@@ -237,5 +247,7 @@ export type ServerMessage =
   | { t: "itemSaved"; item: Item; by: number }
   | { t: "itemPlaced"; placed: PlacedItem; by: number }
   | { t: "itemRemoved"; x: number; y: number }
+  /** The whole inventory, whenever it changes. */
+  | { t: "inventory"; items: InventoryEntry[] }
   | { t: "error"; error: ErrorCode }
   | { t: "kicked"; error: ErrorCode };

@@ -2,10 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import type { InteractableCell } from "../shared/interaction.ts";
 import { type Hitbox, solidPart } from "../shared/movement.ts";
 import type {
   Dir,
   Interaction,
+  InventoryEntry,
   Item,
   ItemKind,
   Layer,
@@ -90,6 +92,14 @@ CREATE TABLE IF NOT EXISTS placed_items (
   placed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   placed_at INTEGER NOT NULL,
   PRIMARY KEY (world_id, x, y)
+);
+
+CREATE TABLE IF NOT EXISTS inventory (
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  world_id INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  count    INTEGER NOT NULL,
+  PRIMARY KEY (user_id, world_id, item_id)
 );
 
 CREATE TABLE IF NOT EXISTS positions (
@@ -403,20 +413,24 @@ export class Store {
     );
   }
 
-  /** The rules of a tile, without its pixels. */
-  getTileRules(worldId: number, x: number, y: number) {
-    const row = this.db
+  /** What a cell offers to interact with. */
+  getCellRules(worldId: number, x: number, y: number): InteractableCell {
+    const tile = this.db
       .prepare(
         "SELECT walkable, interaction FROM tiles WHERE world_id = ? AND x = ? AND y = ?",
       )
       .get(worldId, x, y) as
       Pick<TileRow, "walkable" | "interaction"> | undefined;
-    return (
-      row && {
-        walkable: row.walkable === 1,
-        interaction: parseInteraction(row.interaction),
-      }
-    );
+    const item = this.db
+      .prepare(
+        "SELECT 1 FROM placed_items WHERE world_id = ? AND x = ? AND y = ?",
+      )
+      .get(worldId, x, y);
+    return {
+      walkable: tile?.walkable === 1,
+      interaction: parseInteraction(tile?.interaction ?? null),
+      hasItem: item !== undefined,
+    };
   }
 
   upsertTile(worldId: number, tile: StoredTile, userId: number | null) {
@@ -633,6 +647,24 @@ export class Store {
     return Number(result.changes) > 0;
   }
 
+  getItemKind(worldId: number, id: number): ItemKind | undefined {
+    const row = this.db
+      .prepare("SELECT kind FROM items WHERE world_id = ? AND id = ?")
+      .get(worldId, id) as { kind: ItemKind } | undefined;
+    return row?.kind;
+  }
+
+  /** Removes the item lying in a cell and returns its id. */
+  takeItem(worldId: number, x: number, y: number): number | undefined {
+    const row = this.db
+      .prepare(
+        `DELETE FROM placed_items WHERE world_id = ? AND x = ? AND y = ?
+         RETURNING item_id`,
+      )
+      .get(worldId, x, y) as { item_id: number } | undefined;
+    return row?.item_id;
+  }
+
   /** Returns false when there was none. */
   removeItem(worldId: number, x: number, y: number): boolean {
     const result = this.db
@@ -641,6 +673,56 @@ export class Store {
       )
       .run(worldId, x, y);
     return Number(result.changes) > 0;
+  }
+
+  // Inventory
+
+  getInventory(userId: number, worldId: number): InventoryEntry[] {
+    return this.db
+      .prepare(
+        `SELECT item_id AS itemId, count FROM inventory
+         WHERE user_id = ? AND world_id = ? ORDER BY rowid`,
+      )
+      .all(userId, worldId) as unknown as InventoryEntry[];
+  }
+
+  addToInventory(userId: number, worldId: number, itemId: number) {
+    this.db
+      .prepare(
+        `INSERT INTO inventory (user_id, world_id, item_id, count)
+         VALUES (?, ?, ?, 1)
+         ON CONFLICT (user_id, world_id, item_id) DO UPDATE SET
+           count = count + 1`,
+      )
+      .run(userId, worldId, itemId);
+  }
+
+  /**
+   * Moves one item from the player's inventory into a cell, unless they have
+   * none or there already is an item in that cell.
+   */
+  dropItem(
+    userId: number,
+    worldId: number,
+    itemId: number,
+    { x, y }: { x: number; y: number },
+  ): "dropped" | "notCarried" | "occupied" {
+    const carried = this.db
+      .prepare(
+        `SELECT count FROM inventory
+         WHERE user_id = ? AND world_id = ? AND item_id = ?`,
+      )
+      .get(userId, worldId, itemId);
+    if (!carried) return "notCarried";
+    if (!this.placeItem(worldId, { x, y, itemId }, userId)) return "occupied";
+    const where = "WHERE user_id = ? AND world_id = ? AND item_id = ?";
+    this.db
+      .prepare(`UPDATE inventory SET count = count - 1 ${where}`)
+      .run(userId, worldId, itemId);
+    this.db
+      .prepare(`DELETE FROM inventory ${where} AND count <= 0`)
+      .run(userId, worldId, itemId);
+    return "dropped";
   }
 
   // Player positions

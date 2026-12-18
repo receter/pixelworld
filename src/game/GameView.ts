@@ -260,6 +260,11 @@ export class GameView {
       case `Key${INTERACT_KEY}`:
         if (this.client.getSnapshot().mode === "play") this.client.interact();
         break;
+      case "KeyI":
+        if (this.client.getSnapshot().mode === "play") {
+          this.client.toggleInventory();
+        }
+        break;
       case "KeyT":
         this.client.toggleMode();
         break;

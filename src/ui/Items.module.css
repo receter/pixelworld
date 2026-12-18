@@ -58,3 +58,28 @@
   flex: 1;
   min-width: 0;
 }
+
+/* The inventory button, in the same corner in play mode */
+
+.inventory {
+  gap: 8px;
+  padding: 0 16px;
+  width: auto;
+  height: 48px;
+  font-size: 14px;
+}
+
+.inventory[aria-pressed="true"] {
+  border-color: #000;
+  background: var(--gold);
+  color: #1d1600;
+}
+
+.carried {
+  border: 1px solid #000;
+  background: var(--green);
+  padding: 0 6px;
+  color: #0d1a06;
+  font-weight: 700;
+  font-size: 12px;
+}

@@ -50,7 +50,7 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 **Live editing.** The tile editor has no draft: `GameClient.editTile` changes the local tile immediately and sends it, throttled per cell. The server broadcasts edits to everyone including the sender, with `by` set to the editor's player id. Until our own edit has come back, changes to that cell by others are ignored, because the server applies ours last. This keeps all clients on the same final tile, and edits not confirmed before a connection drop are sent again after reconnecting.
 
-**Interactions.** A tile's `interaction` is null or an object with a `kind` (only `text` so far), stored as JSON. `interactionTarget` in `shared/interaction.ts` holds the rules for what a player can interact with; the client uses it for the indicator and the server to act, so `interact` messages carry no target. Texts in the world belong to the server: it alone starts and ends them (`Room.showText`, `hideTexts`), so clients never run their own timers for them.
+**Interactions.** A tile's `interaction` is null or an object with a `kind` (only `text` so far), stored as JSON. `interactionTarget` in `shared/interaction.ts` holds the rules for what a player can interact with, an item lying in the cell before the tile's interaction; the client uses it for the indicator and the server to act, so `interact` messages carry no target. Texts in the world belong to the server: it alone starts and ends them (`Room.showText`, `hideTexts`), so clients never run their own timers for them.
 
 **Drawing order.** Bottom layers, items, players, top layers, the outlines of covered players, then edit marks, names, the interaction indicator and texts. Anything that can be under a roof is drawn before the top layers. `hiddenRoof` in `src/game/roofs.ts` decides which top layers are left out; that depends on the own player, and on the cell whose bottom layer is being painted, and never affects the server.
 
@@ -58,7 +58,7 @@ Three parts: `shared/` (message types), `server/` and `src/` (client). All commu
 
 **Library.** A library tile holds one layer (`LibraryContent`), and using it never changes the other one. The hitbox belongs to the bottom layer.
 
-**Items.** An `Item` is drawn once per world; a `PlacedItem` is a cell with the id of one, at most one per cell, with or without a tile. Nothing copies the item's picture, so everything changes with it. Unlike tiles, items have a draft that is only sent when saving. `UiState.itemView` says what is open behind the plus button; after saving and placing, the client waits for the server's answer before it moves on.
+**Items.** An `Item` is drawn once per world; a `PlacedItem` is a cell with the id of one, at most one per cell, with or without a tile. Nothing copies the item's picture, so everything changes with it. Unlike tiles, items have a draft that is only sent when saving. `UiState.itemView` says what is open behind the plus button; after saving and placing, the client waits for the server's answer before it moves on. Picking up and dropping happen on the server, which then sends the whole inventory.
 
 **One resolution.** Everything inside the world is drawn in world pixels (the pixels of that world's tiles, whose size differs per world) at whole positions into a small scene canvas, which is then scaled up once. Never draw directly to the screen canvas, use smooth shapes or `fillText`, or scale sprites to the tile size. Text inside the world goes through `pixelText.ts`.
 

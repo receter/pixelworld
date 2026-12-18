@@ -8,6 +8,7 @@ import {
   type Dir,
   type ErrorCode,
   type Interaction,
+  type InventoryEntry,
   type Item,
   type ItemKind,
   type Layer,
@@ -114,6 +115,9 @@ export interface UiState {
   /** The ones created last come first. */
   items: Item[];
   itemView: ItemView | null;
+  /** What the player carries. */
+  inventory: InventoryEntry[];
+  inventoryOpen: boolean;
   playerCount: number;
   /** Counts changes of tiles and placed items. */
   tilesVersion: number;
@@ -195,6 +199,8 @@ export class GameClient {
       library: [],
       items: [],
       itemView: null,
+      inventory: [],
+      inventoryOpen: false,
       playerCount: 0,
       tilesVersion: 0,
       selectedChanges: 0,
@@ -456,6 +462,9 @@ export class GameClient {
         return this.onItemSaved(message.item, message.by);
       case "itemPlaced":
         return this.onItemPlaced(message.placed, message.by);
+      case "inventory":
+        this.setUi({ inventory: message.items });
+        return;
       case "itemRemoved":
         this.placedItems.delete(tileKey(message.x, message.y));
         this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
@@ -513,6 +522,7 @@ export class GameClient {
       world: message.world,
       library: message.library,
       items: message.items,
+      inventory: message.inventory,
       position: cellAt(message.you, this.tileSize),
       playerCount: this.others.size + 1,
       tilesVersion: this.ui.tilesVersion + 1,
@@ -674,7 +684,14 @@ export class GameClient {
   getInteractionTarget(): InteractionTarget | null {
     return (
       this.me &&
-      interactionTarget(this.me, this.tileSize, (x, y) => this.getTile(x, y))
+      interactionTarget(this.me, this.tileSize, (x, y) => {
+        const tile = this.getTile(x, y);
+        return {
+          walkable: tile?.walkable ?? false,
+          interaction: tile?.interaction ?? null,
+          hasItem: this.placedItems.has(tileKey(x, y)),
+        };
+      })
     );
   }
 
@@ -682,6 +699,20 @@ export class GameClient {
     if (!this.getInteractionTarget()) return;
     this.syncPlayer(); // the server finds the target from where we are now
     this.send({ t: "interact" });
+  }
+
+  toggleInventory() {
+    this.setUi({ inventoryOpen: !this.ui.inventoryOpen });
+  }
+
+  closeInventory() {
+    this.setUi({ inventoryOpen: false });
+  }
+
+  /** Puts one of these items where the player stands. */
+  dropItem(itemId: number) {
+    this.syncPlayer(); // the server finds the cell from where we are now
+    this.send({ t: "dropItem", itemId });
   }
 
   /** Closes the texts we triggered, for everyone. */
@@ -699,6 +730,7 @@ export class GameClient {
       mode,
       selected: null,
       hovered: null,
+      inventoryOpen: false,
       // A drawing that isn't saved yet is still there when coming back.
       itemView: itemView?.view === "editor" ? itemView : null,
     });

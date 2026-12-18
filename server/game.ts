@@ -1,6 +1,9 @@
 import type { WebSocket } from "ws";
 
-import { interactionTarget } from "../shared/interaction.ts";
+import {
+  type InteractionTarget,
+  interactionTarget,
+} from "../shared/interaction.ts";
 import {
   canMove,
   cellAt,
@@ -220,6 +223,8 @@ export class GameServer {
         return this.placeItem(client, message);
       case "removeItem":
         return this.removeItem(client, message.x, message.y);
+      case "dropItem":
+        return this.dropItem(client, message.itemId);
       case "connectGoogle":
         return this.connectGoogle(client);
       case "logout":
@@ -425,6 +430,7 @@ export class GameServer {
       library: this.store.listLibrary(world.id, user.id),
       items: this.store.listItems(world.id),
       placedItems: this.store.listPlacedItems(world.id),
+      inventory: this.store.getInventory(user.id, world.id),
       players: [...room.clients].flatMap((c) => (c.player ? [c.player] : [])),
       texts: room.visibleTexts(),
     });
@@ -560,9 +566,10 @@ export class GameServer {
     const target = interactionTarget(
       client.player!,
       room.world.tile_size,
-      (x, y) => this.store.getTileRules(room.world.id, x, y),
+      (x, y) => this.store.getCellRules(room.world.id, x, y),
     );
     if (!target) return;
+    if (target.use === "item") return this.useItem(client, target);
     const text = target.interaction.text.trim() || "...";
     room.showText(target.x, target.y, text, client.user!.id);
   }
@@ -781,5 +788,47 @@ export class GameServer {
     if (this.store.removeItem(room.world.id, x, y)) {
       room.broadcast({ t: "itemRemoved", x, y });
     }
+  }
+
+  /** Consuming an item only takes it away, picking it up keeps it. */
+  private useItem(client: Client, { x, y }: InteractionTarget) {
+    const room = client.room!;
+    const userId = client.user!.id;
+    const itemId = this.store.takeItem(room.world.id, x, y);
+    if (itemId === undefined) return;
+    room.broadcast({ t: "itemRemoved", x, y });
+    if (this.store.getItemKind(room.world.id, itemId) === "pickup") {
+      this.store.addToInventory(userId, room.world.id, itemId);
+      this.sendInventory(client);
+    }
+  }
+
+  private dropItem(client: Client, itemId: unknown) {
+    const { world } = client.room!;
+    const userId = client.user!.id;
+    if (!Number.isInteger(itemId)) return;
+    // Where the player stands, so it can be picked up again right away.
+    const cell = cellAt(client.player!, world.tile_size);
+    const result = this.store.dropItem(
+      userId,
+      world.id,
+      itemId as number,
+      cell,
+    );
+    if (result === "occupied") {
+      send(client, { t: "error", error: "cellOccupied" });
+    } else if (result === "dropped") {
+      const placed = { ...cell, itemId: itemId as number };
+      client.room!.broadcast({ t: "itemPlaced", placed, by: userId });
+      this.sendInventory(client);
+    }
+  }
+
+  private sendInventory(client: Client) {
+    const items = this.store.getInventory(
+      client.user!.id,
+      client.room!.world.id,
+    );
+    send(client, { t: "inventory", items });
   }
 }

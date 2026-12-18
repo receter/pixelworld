@@ -15,6 +15,7 @@ const PLAY_HELP = [
   "help.walk",
   "help.run",
   "help.interact",
+  "help.inventory",
   "help.editMode",
 ] as const;
 
@@ -37,6 +38,7 @@ export function Hud({ client, ui: state }: Props) {
   const edit = state.mode === "edit";
   const placing = state.itemView?.view === "placing" ? state.itemView : null;
   const placedItem = state.items.find(({ id }) => id === placing?.id);
+  const carried = state.inventory.reduce((sum, { count }) => sum + count, 0);
   const help = placing ? PLACING_HELP : edit ? EDIT_HELP : PLAY_HELP;
   const panelOpen = edit && (state.selected || (state.itemView && !placing));
 
@@ -96,7 +98,20 @@ export function Hud({ client, ui: state }: Props) {
         </button>
       </div>
       {/* The panels cover this side. */}
-      {!panelOpen && <FooterLinks className={styles.legal} />}
+      {!panelOpen && !(state.inventoryOpen && !edit) && (
+        <FooterLinks className={styles.legal} />
+      )}
+      {!edit && (
+        <button
+          className={`${ui.button} ${items.open} ${items.inventory}`}
+          aria-pressed={state.inventoryOpen}
+          onClick={() => client.toggleInventory()}
+          title={intl.formatMessage({ id: "inventory.toggle" })}
+        >
+          <FormattedMessage id="inventory.title" />
+          {carried > 0 && <span className={items.carried}>{carried}</span>}
+        </button>
+      )}
       {edit && !panelOpen && (
         <button
           className={`${ui.button} ${placing ? "" : ui.primary} ${items.open}`}

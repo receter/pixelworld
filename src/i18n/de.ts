@@ -44,6 +44,7 @@ export const de: Record<MessageId, string> = {
   "help.walk": "<kbd>WASD</kbd> / Pfeile zum Gehen",
   "help.run": "<kbd>Shift</kbd> zum Laufen",
   "help.interact": "<kbd>F</kbd> zum Benutzen",
+  "help.inventory": "<kbd>I</kbd> Inventar",
   "help.editMode": "<kbd>T</kbd> bauen",
 
   "editor.label": "Editor für Feld {x}, {y}",
@@ -153,6 +154,12 @@ export const de: Record<MessageId, string> = {
   "items.saveHint": "Ändert das Item überall, wo es liegt",
   "items.drawFirst": "Zeichne zuerst etwas",
   "items.nameFirst": "Gib dem Item zuerst einen Namen",
+
+  "inventory.title": "Inventar",
+  "inventory.toggle": "Inventar (I)",
+  "inventory.empty": "Noch leer. Nimm Items mit F mit.",
+  "inventory.drop": "Ablegen",
+  "inventory.dropHint": "Legt eins auf das Feld, auf dem du stehst",
 
   "notice.malformed":
     "Der Server hat das nicht verstanden. Lade die Seite neu.",

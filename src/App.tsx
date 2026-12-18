@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { GameClient } from "./game/GameClient.ts";
 import { GameCanvas } from "./ui/GameCanvas.tsx";
 import { Hud } from "./ui/Hud.tsx";
+import { Inventory } from "./ui/Inventory.tsx";
 import { ItemEditor } from "./ui/ItemEditor.tsx";
 import { ItemLibrary } from "./ui/ItemLibrary.tsx";
 import { LoginScreen } from "./ui/LoginScreen.tsx";
@@ -42,6 +43,9 @@ export default function App() {
           layer={ui.layer}
           newTopHides={ui.newTopHides}
         />
+      )}
+      {ui.mode === "play" && ui.inventoryOpen && (
+        <Inventory client={client} entries={ui.inventory} items={ui.items} />
       )}
       {ui.mode === "edit" && ui.itemView?.view === "library" && (
         <ItemLibrary

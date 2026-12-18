@@ -188,6 +188,11 @@ cell holds one item at most, also where nobody can walk, and items lie under the
 layer. Placed items only refer to the one in the library, so changing it there changes
 all of them. To take an item away, open its cell and click "Remove item".
 
+**Inventory:** in play mode, `F` uses an item where you would otherwise use the tile:
+standing on it, or facing it if nobody can walk there. A consumable disappears, a
+pickup goes into your inventory (`I`). The tile below is used the next time. "Drop"
+puts one item on the cell you are standing on, if there isn't one already.
+
 ## How it works
 
 ```
