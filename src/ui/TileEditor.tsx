@@ -1,11 +1,4 @@
-import {
-  type FormEvent,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import { HITBOX } from "../../shared/movement.ts";
@@ -17,7 +10,6 @@ import {
   MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
 } from "../../shared/protocol.ts";
-import { isTyping } from "../game/dom.ts";
 import {
   type Cell,
   decodeTop,
@@ -38,24 +30,20 @@ import {
   TRANSPARENT,
 } from "../game/pixels.ts";
 import { PaintCanvas } from "./PaintCanvas.tsx";
+import panel from "./SidePanel.module.css";
+import { SidePanel } from "./SidePanel.tsx";
+import { Thumbnail } from "./Thumbnail.tsx";
 import styles from "./TileEditor.module.css";
 import { ToolOptions } from "./ToolOptions.tsx";
 import ui from "./ui.module.css";
 import { useArmed } from "./useArmed.ts";
-import { type PaintTools, TOOLS, usePaintTools } from "./usePaintTools.ts";
+import { useCellSize } from "./useCellSize.ts";
+import { useHistory } from "./useHistory.ts";
+import { type PaintTools, usePaintTools } from "./usePaintTools.ts";
 
-const UNDO_LIMIT = 100;
 const LAYERS: Layer[] = ["bottom", "top"];
 /** How strong a layer is drawn while painting something else above it. */
 const DIMMED = 0.4;
-
-// Every edit goes straight into the world, so undo steps are whole cells.
-interface History {
-  past: TileContent[];
-  future: TileContent[];
-}
-
-const NO_HISTORY: History = { past: [], future: [] };
 
 // Helpers
 
@@ -92,23 +80,6 @@ function drawSurroundings(
   }
 }
 
-/** Editor pixel size: as large as fits the window, between 4 and 14 screen px. */
-function useCellSize(tileSize: number) {
-  const [size, setSize] = useState(() => cellSizeFor(tileSize));
-  useEffect(() => {
-    const onResize = () => setSize(cellSizeFor(tileSize));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [tileSize]);
-  return size;
-}
-
-function cellSizeFor(tileSize: number) {
-  const room = Math.min(window.innerHeight - 416, window.innerWidth - 480, 448);
-  // Two more than the tile, for the border of neighboring pixels.
-  return Math.max(4, Math.min(14, Math.floor(room / (tileSize + 2))));
-}
-
 // The editor
 
 interface Props {
@@ -140,9 +111,9 @@ export function TileEditor({
   const walkable = origin || (tile?.walkable ?? newTileWalkable);
   const blocksPartly = !walkable && !!tile?.hitbox;
   const interaction = tile?.interaction ?? null;
+  const item = client.getItemAt(cell.x, cell.y);
   const hideWhenUnder = tile?.top?.hideWhenUnder ?? newTopHides;
   const { formatMessage: t } = useIntl();
-  const [history, setHistory] = useState(NO_HISTORY);
   /** The hitbox belongs to the bottom layer and is painted in its place. */
   const [paintingHitbox, setPaintingHitbox] = useState(false);
   const tools = usePaintTools(
@@ -157,12 +128,6 @@ export function TileEditor({
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
 
-  // Another player changed this tile: undoing would wipe out their work.
-  if (selectedChanges !== seenChanges) {
-    setSeenChanges(selectedChanges);
-    setHistory(NO_HISTORY);
-  }
-
   // The tile can disappear, by undoing or because of someone else.
   if (paintingHitbox && !tile) setPaintingHitbox(false);
 
@@ -174,26 +139,22 @@ export function TileEditor({
     sameName.find(({ id }) => id === loadedId) ?? sameName.at(0);
   const canSave = layer === "top" ? !!tile?.top : !!tile;
 
-  // Tell the camera how much of the screen the panel covers.
-  const panelRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const panel = panelRef.current!;
-    const update = () => client.setRightInset(panel.offsetWidth + 16);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(panel);
-    return () => {
-      observer.disconnect();
-      client.setRightInset(0);
-    };
-  }, [client]);
-
   // Actions
 
   // Handlers read the cell from the client, because a fast stroke can fire
   // several events before React renders again.
   const currentContent = (): TileContent =>
     client.getTile(cell.x, cell.y) ?? null;
+  // Every edit goes straight into the world, so undo steps are whole cells.
+  const history = useHistory(currentContent, (content) =>
+    client.editTile(cell, content),
+  );
+  // Another player changed this tile: undoing would wipe out their work.
+  if (selectedChanges !== seenChanges) {
+    setSeenChanges(selectedChanges);
+    history.clear();
+  }
+
   const contentOrNew = (): NonNullable<TileContent> =>
     currentContent() ?? {
       pixels: blankPixels(tileSize),
@@ -210,36 +171,14 @@ export function TileEditor({
   };
 
   const edit = (content: TileContent, undoStep = true) => {
-    const before = currentContent();
+    if (undoStep) history.addStep();
     client.editTile(cell, content);
-    if (!undoStep) return;
-    setHistory(({ past }) => ({
-      past: [...past.slice(1 - UNDO_LIMIT), before],
-      future: [],
-    }));
   };
 
   const change = (
     changes: Partial<NonNullable<TileContent>>,
     undoStep = true,
   ) => edit({ ...contentOrNew(), ...changes }, undoStep);
-
-  const undo = () => {
-    const { past, future } = history;
-    if (!past.length) return;
-    setHistory({
-      past: past.slice(0, -1),
-      future: [currentContent(), ...future],
-    });
-    client.editTile(cell, past[past.length - 1]);
-  };
-
-  const redo = () => {
-    const { past, future } = history;
-    if (!future.length) return;
-    setHistory({ past: [...past, currentContent()], future: future.slice(1) });
-    client.editTile(cell, future[0]);
-  };
 
   const changeWalkable = (next: boolean) => {
     if (tile) change({ walkable: next, hitbox: null });
@@ -303,35 +242,6 @@ export function TileEditor({
     changeLibraryName("");
   };
 
-  // Keyboard shortcuts. Capture phase, so Escape closes the editor before the
-  // game sees it (the game would otherwise leave edit mode).
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.stopImmediatePropagation();
-      if (isTyping(event.target)) (event.target as HTMLElement).blur();
-      else client.closeEditor();
-      return;
-    }
-    if (isTyping(event.target)) return;
-    const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.code === "KeyZ") {
-      event.preventDefault();
-      if (event.shiftKey) redo();
-      else undo();
-    } else if (mod && event.code === "KeyY") {
-      event.preventDefault();
-      redo();
-    } else if (!mod && !event.altKey) {
-      const shortcut = TOOLS.find(({ key }) => `Key${key}` === event.code);
-      if (shortcut) tools.setTool(shortcut.id);
-    }
-  });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener, true);
-    return () => window.removeEventListener("keydown", listener, true);
-  }, []);
-
   // Painting
 
   const paint = (pixels: Pixels, undoStep: boolean) => {
@@ -362,37 +272,18 @@ export function TileEditor({
   const view = paintingHitbox ? "hitbox" : layer;
 
   return (
-    <aside
-      ref={panelRef}
-      className={`${ui.panel} ${styles.panel}`}
-      aria-label={t({ id: "editor.label" }, coordinates)}
+    <SidePanel
+      client={client}
+      label={t({ id: "editor.label" }, coordinates)}
+      title={<FormattedMessage id="editor.title" values={coordinates} />}
+      badges={[
+        origin && <FormattedMessage id="editor.origin" />,
+        !tile && <FormattedMessage id="editor.empty" />,
+      ]}
+      onClose={() => client.closeEditor()}
     >
-      <header className={styles.header}>
-        <h2 className={styles.title}>
-          <FormattedMessage id="editor.title" values={coordinates} />
-        </h2>
-        {origin && (
-          <span className={styles.badge}>
-            <FormattedMessage id="editor.origin" />
-          </span>
-        )}
-        {!tile && (
-          <span className={styles.badge}>
-            <FormattedMessage id="editor.empty" />
-          </span>
-        )}
-        <button
-          className={`${ui.button} ${styles.close}`}
-          onClick={() => client.closeEditor()}
-          aria-label={t({ id: "editor.closeEditor" })}
-          title={t({ id: "editor.closeHint" })}
-        >
-          ×
-        </button>
-      </header>
-
-      <div className={styles.body}>
-        <div className={styles.canvasColumn} style={{ width: gridPx }}>
+      <div className={panel.body}>
+        <div className={panel.canvasColumn} style={{ width: gridPx }}>
           <div className={ui.toolbar} role="group">
             {LAYERS.map((id) => (
               <button
@@ -420,14 +311,9 @@ export function TileEditor({
             colorAt={worldColorAt}
             draw={(ctx) => drawSurroundings(ctx, client, cell, 1, view)}
             version={`${tilesVersion} ${view}`}
-            history={{
-              undo,
-              redo,
-              canUndo: history.past.length > 0,
-              canRedo: history.future.length > 0,
-            }}
+            history={history}
           />
-          <p className={styles.hint}>
+          <p className={panel.hint}>
             {paintingHitbox ? (
               <FormattedMessage id="editor.hitboxHint" values={HITBOX} />
             ) : (
@@ -436,7 +322,7 @@ export function TileEditor({
           </p>
         </div>
 
-        <div className={styles.side}>
+        <div className={panel.side}>
           {paintingHitbox ? (
             <HitboxOptions tools={tools} />
           ) : (
@@ -444,9 +330,9 @@ export function TileEditor({
           )}
 
           {layer === "top" ? (
-            <section className={styles.section}>
+            <section className={panel.section}>
               <label
-                className={styles.toggle}
+                className={panel.toggle}
                 title={t({ id: "editor.hideWhenUnderHint" })}
               >
                 <input
@@ -475,8 +361,8 @@ export function TileEditor({
             </section>
           ) : (
             <>
-              <section className={styles.section}>
-                <label className={styles.toggle}>
+              <section className={panel.section}>
+                <label className={panel.toggle}>
                   <input
                     ref={(input) => {
                       if (input) input.indeterminate = blocksPartly;
@@ -523,8 +409,8 @@ export function TileEditor({
               </section>
 
               {!paintingHitbox && (
-                <section className={styles.section}>
-                  <label className={styles.toggle}>
+                <section className={panel.section}>
+                  <label className={panel.toggle}>
                     <input
                       type="checkbox"
                       checked={interaction !== null}
@@ -575,25 +461,42 @@ export function TileEditor({
               )}
             </>
           )}
+
+          {item && (
+            <section className={panel.section}>
+              <h3 className={panel.heading}>
+                <FormattedMessage id="editor.item" />
+              </h3>
+              <div className={styles.item}>
+                <Thumbnail pixels={item.pixels} />
+                <strong>{item.name}</strong>
+              </div>
+              <button
+                className={`${ui.button} ${ui.danger}`}
+                onClick={() => client.removeItem(cell)}
+              >
+                <FormattedMessage id="editor.removeItem" />
+              </button>
+            </section>
+          )}
         </div>
       </div>
 
       <section className={styles.library}>
-        <h3 className={styles.heading}>
+        <h3 className={panel.heading}>
           <FormattedMessage id={`editor.${layer}Library`} />{" "}
-          <span className={styles.count}>{libraryItems.length}</span>
+          <span className={panel.count}>{libraryItems.length}</span>
         </h3>
         {libraryItems.length === 0 ? (
-          <p className={styles.empty}>
+          <p className={panel.empty}>
             <FormattedMessage id="editor.libraryEmpty" />
           </p>
         ) : (
-          <ul className={styles.libraryGrid}>
+          <ul className={panel.libraryGrid}>
             {libraryItems.map((item) => (
               <LibraryEntry
                 key={item.id}
                 item={item}
-                tileSize={tileSize}
                 onUse={() => loadLibraryTile(item)}
                 onDelete={() => client.deleteFromLibrary(item.id)}
               />
@@ -632,7 +535,7 @@ export function TileEditor({
         </form>
       </section>
 
-      <footer className={styles.footer}>
+      <footer className={panel.footer}>
         <button
           className={`${ui.button} ${ui.danger}`}
           onClick={remove}
@@ -650,15 +553,15 @@ export function TileEditor({
           <FormattedMessage id="editor.close" />
         </button>
       </footer>
-    </aside>
+    </SidePanel>
   );
 }
 
 /** A hitbox has no colors: pixels block players or they don't. */
 function HitboxOptions({ tools }: { tools: PaintTools }) {
   return (
-    <section className={styles.section}>
-      <h3 className={styles.heading}>
+    <section className={panel.section}>
+      <h3 className={panel.heading}>
         <FormattedMessage id="editor.hitbox" />
       </h3>
       <div className={styles.maskOptions} role="group">
@@ -682,16 +585,13 @@ function HitboxOptions({ tools }: { tools: PaintTools }) {
 
 function LibraryEntry({
   item,
-  tileSize,
   onUse,
   onDelete,
 }: {
   item: LibraryItem;
-  tileSize: number;
   onUse: () => void;
   onDelete: () => void;
 }) {
-  const ref = useRef<HTMLCanvasElement>(null);
   const { formatMessage: t } = useIntl();
   const { name } = item;
   const title = [
@@ -703,19 +603,15 @@ function LibraryEntry({
   ];
   const [armed, setArmed] = useArmed();
 
-  useEffect(() => {
-    pixelsToCanvas(decodePixels(item.pixels), tileSize, ref.current!);
-  }, [item, tileSize]);
-
   return (
-    <li className={styles.entry}>
+    <li className={panel.entry}>
       <button
-        className={styles.entryUse}
+        className={panel.entryUse}
         onClick={onUse}
         title={title.filter(Boolean).join(" · ")}
       >
-        <canvas ref={ref} className={styles.thumb} />
-        <span className={styles.entryName}>{name}</span>
+        <Thumbnail pixels={item.pixels} />
+        <span className={panel.entryName}>{name}</span>
       </button>
       <button
         className={`${styles.entryDelete} ${armed ? styles.armed : ""}`}

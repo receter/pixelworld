@@ -1,0 +1,60 @@
+/* The plus button */
+
+.open {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  box-shadow: var(--hard-shadow);
+  padding: 0;
+  width: 64px;
+  height: 64px;
+  font-size: 36px;
+  line-height: 1;
+}
+
+/* Library */
+
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 368px;
+}
+
+.library .grid {
+  max-height: min(420px, calc(100vh - 290px));
+}
+
+.grid button[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: var(--panel-raised);
+}
+
+.details {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 2px solid var(--line);
+  padding-top: 12px;
+  width: 368px;
+}
+
+.details div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.details small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Editor */
+
+.name {
+  flex: 1;
+  min-width: 0;
+}

@@ -80,7 +80,8 @@
   flex-wrap: wrap;
   gap: 4px 16px;
   padding: 8px 12px;
-  max-width: calc(100vw - 32px);
+  /* Leaves room for the plus button. */
+  max-width: calc(100vw - 112px);
   pointer-events: none;
   color: var(--muted);
   font-size: 12px;

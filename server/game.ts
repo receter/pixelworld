@@ -17,9 +17,11 @@ import {
   type Interaction,
   isDir,
   isOrigin,
+  ITEM_KINDS,
   type LibraryContent,
   MAX_COORD,
   MAX_INTERACTION_TEXT,
+  MAX_ITEM_NAME,
   MAX_LIBRARY_NAME,
   ORIGIN,
   PLAYER_NAME_PATTERN,
@@ -212,6 +214,12 @@ export class GameServer {
         return this.libraryUse(client, message.id);
       case "libraryDelete":
         return this.libraryDelete(client, message.id);
+      case "itemSave":
+        return this.itemSave(client, message);
+      case "placeItem":
+        return this.placeItem(client, message);
+      case "removeItem":
+        return this.removeItem(client, message.x, message.y);
       case "connectGoogle":
         return this.connectGoogle(client);
       case "logout":
@@ -415,6 +423,8 @@ export class GameServer {
       world: { name: world.name, tileSize: world.tile_size },
       tiles: this.store.listTiles(world.id),
       library: this.store.listLibrary(world.id, user.id),
+      items: this.store.listItems(world.id),
+      placedItems: this.store.listPlacedItems(world.id),
       players: [...room.clients].flatMap((c) => (c.player ? [c.player] : [])),
       texts: room.visibleTexts(),
     });
@@ -704,6 +714,72 @@ export class GameServer {
     if (!Number.isInteger(id)) return;
     if (this.store.deleteLibraryItem(room.world.id, id as number)) {
       room.broadcast({ t: "libraryDeleted", id: id as number });
+    }
+  }
+
+  // Items
+
+  private itemSave(
+    client: Client,
+    message: Extract<ClientMessage, { t: "itemSave" }>,
+  ) {
+    const worldId = client.room!.world.id;
+    const userId = client.user!.id;
+    const name = typeof message.name === "string" ? message.name.trim() : "";
+    const kind = ITEM_KINDS.find((known) => known === message.kind);
+    const pixels = this.decodePixels(client.room!, message.pixels);
+    const exists =
+      Number.isInteger(message.id) &&
+      this.store.hasItem(worldId, message.id as number);
+    if (
+      !name ||
+      name.length > MAX_ITEM_NAME ||
+      !kind ||
+      !pixels ||
+      (message.id !== null && !exists)
+    ) {
+      send(client, { t: "error", error: "invalidItem" });
+      return;
+    }
+    let id = message.id;
+    if (id === null) {
+      id = this.store.createItem(worldId, name, kind, pixels, userId);
+    } else {
+      this.store.updateItem(worldId, { id, name, kind, pixels }, userId);
+    }
+    const item = { id, name, kind, pixels: pixels.toString("base64") };
+    client.room!.broadcast({ t: "itemSaved", item, by: userId });
+  }
+
+  /** Items can lie in every cell, also where nobody can walk. */
+  private placeItem(
+    client: Client,
+    { x, y, itemId }: Extract<ClientMessage, { t: "placeItem" }>,
+  ) {
+    const { world } = client.room!;
+    const userId = client.user!.id;
+    const valid =
+      isCoord(x) &&
+      isCoord(y) &&
+      Number.isInteger(itemId) &&
+      this.store.hasItem(world.id, itemId);
+    if (!valid) {
+      send(client, { t: "error", error: "invalidItem" });
+      return;
+    }
+    const placed = { x, y, itemId };
+    if (!this.store.placeItem(world.id, placed, userId)) {
+      send(client, { t: "error", error: "cellOccupied" });
+      return;
+    }
+    client.room!.broadcast({ t: "itemPlaced", placed, by: userId });
+  }
+
+  private removeItem(client: Client, x: unknown, y: unknown) {
+    const room = client.room!;
+    if (!isCoord(x) || !isCoord(y)) return;
+    if (this.store.removeItem(room.world.id, x, y)) {
+      room.broadcast({ t: "itemRemoved", x, y });
     }
   }
 }

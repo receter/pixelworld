@@ -6,8 +6,11 @@ import { type Hitbox, solidPart } from "../shared/movement.ts";
 import type {
   Dir,
   Interaction,
+  Item,
+  ItemKind,
   Layer,
   LibraryItem,
+  PlacedItem,
   TileData,
   TopLayer,
 } from "../shared/protocol.ts";
@@ -67,6 +70,26 @@ CREATE TABLE IF NOT EXISTS library_uses (
   library_id INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
   used_at    INTEGER NOT NULL,
   PRIMARY KEY (user_id, library_id)
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  id         INTEGER PRIMARY KEY,
+  world_id   INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  name       TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  pixels     BLOB    NOT NULL,
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS placed_items (
+  world_id  INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  x         INTEGER NOT NULL,
+  y         INTEGER NOT NULL,
+  item_id   INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  placed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  placed_at INTEGER NOT NULL,
+  PRIMARY KEY (world_id, x, y)
 );
 
 CREATE TABLE IF NOT EXISTS positions (
@@ -154,6 +177,9 @@ interface LibraryRow {
   top_hide: number | null;
   created_by_name: string | null;
 }
+
+/** An item with its pixels as bytes. */
+export type StoredItem = Omit<Item, "pixels"> & { pixels: Uint8Array };
 
 interface PositionRow {
   /** The cell. */
@@ -523,6 +549,97 @@ export class Store {
     const result = this.db
       .prepare("DELETE FROM library WHERE world_id = ? AND id = ?")
       .run(worldId, id);
+    return Number(result.changes) > 0;
+  }
+
+  // Items
+
+  /** The ones created last come first. */
+  listItems(worldId: number): Item[] {
+    const rows = this.db
+      .prepare(
+        "SELECT id, name, kind, pixels FROM items WHERE world_id = ? ORDER BY id DESC",
+      )
+      .all(worldId) as unknown as StoredItem[];
+    return rows.map(({ id, name, kind, pixels }) => ({
+      id,
+      name,
+      kind,
+      pixels: toBase64(pixels),
+    }));
+  }
+
+  hasItem(worldId: number, id: number): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM items WHERE world_id = ? AND id = ?")
+        .get(worldId, id) !== undefined
+    );
+  }
+
+  /** Returns the id of the new item. */
+  createItem(
+    worldId: number,
+    name: string,
+    kind: ItemKind,
+    pixels: Uint8Array,
+    userId: number,
+  ): number {
+    const result = this.db
+      .prepare(
+        `INSERT INTO items (world_id, name, kind, pixels, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(worldId, name, kind, pixels, userId, Date.now());
+    return Number(result.lastInsertRowid);
+  }
+
+  updateItem(worldId: number, item: StoredItem, userId: number) {
+    this.db
+      .prepare(
+        `UPDATE items SET name = ?, kind = ?, pixels = ?, updated_by = ?,
+           updated_at = ?
+         WHERE world_id = ? AND id = ?`,
+      )
+      .run(
+        item.name,
+        item.kind,
+        item.pixels,
+        userId,
+        Date.now(),
+        worldId,
+        item.id,
+      );
+  }
+
+  listPlacedItems(worldId: number): PlacedItem[] {
+    return this.db
+      .prepare(
+        "SELECT x, y, item_id AS itemId FROM placed_items WHERE world_id = ?",
+      )
+      .all(worldId) as unknown as PlacedItem[];
+  }
+
+  /** Returns false when there already is an item in this cell. */
+  placeItem(worldId: number, placed: PlacedItem, userId: number): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT INTO placed_items
+           (world_id, x, y, item_id, placed_by, placed_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (world_id, x, y) DO NOTHING`,
+      )
+      .run(worldId, placed.x, placed.y, placed.itemId, userId, Date.now());
+    return Number(result.changes) > 0;
+  }
+
+  /** Returns false when there was none. */
+  removeItem(worldId: number, x: number, y: number): boolean {
+    const result = this.db
+      .prepare(
+        "DELETE FROM placed_items WHERE world_id = ? AND x = ? AND y = ?",
+      )
+      .run(worldId, x, y);
     return Number(result.changes) > 0;
   }
 

@@ -3,6 +3,8 @@ import { useSyncExternalStore } from "react";
 import { GameClient } from "./game/GameClient.ts";
 import { GameCanvas } from "./ui/GameCanvas.tsx";
 import { Hud } from "./ui/Hud.tsx";
+import { ItemEditor } from "./ui/ItemEditor.tsx";
+import { ItemLibrary } from "./ui/ItemLibrary.tsx";
 import { LoginScreen } from "./ui/LoginScreen.tsx";
 import { SignupScreen } from "./ui/SignupScreen.tsx";
 import { TileEditor } from "./ui/TileEditor.tsx";
@@ -39,6 +41,24 @@ export default function App() {
           library={ui.library}
           layer={ui.layer}
           newTopHides={ui.newTopHides}
+        />
+      )}
+      {ui.mode === "edit" && ui.itemView?.view === "library" && (
+        <ItemLibrary
+          client={client}
+          items={ui.items}
+          selected={ui.itemView.selected}
+        />
+      )}
+      {ui.itemView?.view === "editor" && (
+        <ItemEditor
+          key={ui.itemView.id}
+          client={client}
+          items={ui.items}
+          id={ui.itemView.id}
+          tileSize={ui.world!.tileSize}
+          waiting={ui.itemView.waiting}
+          hidden={ui.mode !== "edit"}
         />
       )}
     </>

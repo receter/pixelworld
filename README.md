@@ -181,6 +181,13 @@ the bottom layer, the hitbox and whether players can walk there are saved too. S
 under a name that exists overwrites that library tile after a warning; tiles painted
 with it stay the same.
 
+**Items:** the plus button in edit mode opens the item library. There you draw items,
+as large as a tile and see-through where you don't paint, and choose whether players
+consume them or take them with them. "Place" puts one into the cell you click next. A
+cell holds one item at most, also where nobody can walk, and items lie under the top
+layer. Placed items only refer to the one in the library, so changing it there changes
+all of them. To take an item away, open its cell and click "Remove item".
+
 ## How it works
 
 ```
@@ -205,7 +212,7 @@ src/
   game/roofs.ts      which top layers are hidden above the player
   game/pixelText.ts  pixel font for text inside the world
   game/interactionArt.ts  speech bubble and interaction indicator
-  ui/                React login screen, HUD and tile editor
+  ui/                React login screen, HUD, tile and item editor
   i18n/              German and English texts
 public/              privacy policy and terms of use in both languages
 ```

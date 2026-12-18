@@ -7,10 +7,12 @@ import {
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
+import { isTyping } from "../game/dom.ts";
 import { drawLine, floodFill, type Pixels, type Point } from "../game/paint.ts";
 import type { Rgba } from "../game/pixels.ts";
 import styles from "./PaintCanvas.module.css";
 import ui from "./ui.module.css";
+import type { History } from "./useHistory.ts";
 import type { PaintTools } from "./usePaintTools.ts";
 
 type Side = "top" | "right" | "bottom" | "left";
@@ -50,17 +52,12 @@ interface Props {
   /** `newStep` is false for everything that belongs to the previous undo step. */
   onPaint: (pixels: Pixels, newStep: boolean) => void;
   /** The color to pick at a point, which can be on the border. */
-  colorAt: (point: Point) => Rgba;
+  colorAt: (point: Point) => Rgba | null;
   /** Draws the pixels starting at 1, 1 and the border around them. */
   draw: (ctx: CanvasRenderingContext2D) => void;
   /** Draws again when this changes. */
   version: string;
-  history: {
-    undo: () => void;
-    redo: () => void;
-    canUndo: boolean;
-    canRedo: boolean;
-  };
+  history: History;
 }
 
 /** A large grid to paint on, with a one pixel border around it, and its tools. */
@@ -99,7 +96,8 @@ export function PaintCanvas({
     const withTool = event.button === 0 && tool === "picker";
     if (event.button === 2 || event.altKey || withTool) {
       if (tools.mode === "mask") return;
-      tools.pickColor(colorAt(point));
+      const color = colorAt(point);
+      if (color) tools.pickColor(color);
       if (withTool) tools.setTool("pencil");
       return;
     }
@@ -137,6 +135,30 @@ export function PaintCanvas({
   const endStroke = () => {
     stroke.current = null;
   };
+
+  // Keyboard shortcuts
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (isTyping(event.target)) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.code === "KeyZ") {
+      event.preventDefault();
+      if (event.shiftKey) history.redo();
+      else history.undo();
+    } else if (mod && event.code === "KeyY") {
+      event.preventDefault();
+      history.redo();
+    } else if (!mod && !event.altKey) {
+      const shortcut = tools.tools.find(
+        ({ key }) => `Key${key}` === event.code,
+      );
+      if (shortcut) tools.setTool(shortcut.id);
+    }
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   const drawContent = useEffectEvent(draw);
   const gridRef = useRef<HTMLCanvasElement>(null);

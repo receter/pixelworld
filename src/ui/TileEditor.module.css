@@ -1,126 +1,5 @@
-.panel {
-  display: flex;
-  position: fixed;
-  top: 64px;
-  right: 16px;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px 16px 16px;
-  max-height: calc(100vh - 80px);
-  overflow: auto;
-}
-
-/* Header */
-
-.header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.title {
-  margin: 0;
-  font-size: 15px;
-}
-
-.badge {
-  border: 1px solid var(--line);
-  padding: 0 6px;
-  color: var(--muted);
-  font-size: 11px;
-  text-transform: uppercase;
-}
-
-.close {
-  margin-left: auto;
-  padding: 0;
-  width: 32px;
-  font-size: 18px;
-  line-height: 1;
-}
-
-/* Grid and tools */
-
-.body {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.canvasColumn {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .layer {
   flex: 1;
-}
-
-.hint {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-/* Side column */
-
-.side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 200px;
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  cursor: pointer;
-  border: 2px solid var(--line);
-  background: var(--panel-raised);
-  padding: 8px 10px;
-}
-
-.toggle input {
-  flex: none;
-  margin: 2px 0 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--green);
-}
-
-.toggle span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.toggle small {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.toggle:has(input:disabled) {
-  cursor: default;
 }
 
 .maskOptions {
@@ -157,8 +36,6 @@
   resize: vertical;
 }
 
-/* Library */
-
 .library {
   display: flex;
   flex-direction: column;
@@ -167,69 +44,6 @@
   contain: inline-size;
   border-top: 2px solid var(--line);
   padding-top: 12px;
-}
-
-.count {
-  background: var(--panel-raised);
-  padding: 0 5px;
-  color: var(--ink);
-  letter-spacing: 0;
-}
-
-.empty {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.libraryGrid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  max-height: 156px;
-  overflow: auto;
-  list-style: none;
-}
-
-.entry {
-  position: relative;
-}
-
-.entryUse {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  cursor: pointer;
-  border: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  padding: 2px;
-  width: 64px;
-}
-
-.entryUse:hover {
-  border-color: var(--line);
-  background: var(--panel-raised);
-}
-
-.thumb {
-  display: block;
-  outline: 1px solid #000;
-  background: var(--see-through);
-  width: 48px;
-  height: 48px;
-}
-
-.entryName {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .entryDelete {
@@ -248,7 +62,7 @@
   line-height: 1;
 }
 
-.entry:hover .entryDelete,
+li:hover .entryDelete,
 .entryDelete:focus-visible,
 .armed {
   opacity: 1;
@@ -285,12 +99,11 @@
   font-size: 12px;
 }
 
-/* Footer */
+/* The item lying in this cell */
 
-.footer {
+.item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  border-top: 2px solid var(--line);
-  padding-top: 12px;
+  gap: 10px;
+  overflow-wrap: anywhere;
 }

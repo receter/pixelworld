@@ -264,11 +264,10 @@ export class GameView {
         this.client.toggleMode();
         break;
       case "Escape":
-        // With the tile editor open, the editor handles Escape itself.
         if (this.client.getSnapshot().mode === "play") {
           this.client.dismissTexts();
-        } else if (!this.client.getSnapshot().selected) {
-          this.client.setMode("play");
+        } else {
+          this.leaveEditStep();
         }
         break;
       case "Equal":
@@ -280,6 +279,13 @@ export class GameView {
         this.setZoom(this.zoom - 1);
         break;
     }
+  }
+
+  /** Escape in edit mode. The panels handle it themselves while one is open. */
+  private leaveEditStep() {
+    const { itemView } = this.client.getSnapshot();
+    if (itemView?.view === "placing") this.client.openItems(itemView.id);
+    else this.client.setMode("play");
   }
 
   private onKeyUp(e: KeyboardEvent) {
@@ -347,7 +353,7 @@ export class GameView {
     this.pointer = null;
     this.canvas.style.cursor = "";
     if (!p.dragging && !p.pan && this.client.getSnapshot().mode === "edit") {
-      this.client.select(this.cellAt(e.clientX, e.clientY));
+      this.client.clickCell(this.cellAt(e.clientX, e.clientY));
     }
   }
 
@@ -508,6 +514,12 @@ export class GameView {
       scene.drawImage(canvas, ox + x * ts, oy + y * ts);
     }
 
+    for (const { x, y, itemId } of client.placedItems.values()) {
+      const item = client.itemCanvases.get(itemId);
+      const inView = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+      if (item && inView) scene.drawImage(item, ox + x * ts, oy + y * ts);
+    }
+
     const walkers = this.placeWalkers(now, ox, oy);
     for (const { walker, frame, sx, sy } of walkers) {
       drawCharacter(scene, walker.dir, frame, sx, sy);
@@ -544,6 +556,13 @@ export class GameView {
     }
 
     if (edit && ui.hovered && !this.pointer?.dragging) {
+      if (ui.itemView?.view === "placing") {
+        const { x, y } = ui.hovered;
+        const item = client.itemCanvases.get(ui.itemView.id)!;
+        scene.globalAlpha = 0.5;
+        scene.drawImage(item, ox + x * ts, oy + y * ts);
+        scene.globalAlpha = 1;
+      }
       this.drawCellOutline(ui.hovered, ox, oy, ts, "rgba(255,255,255,0.9)");
     }
     if (edit && ui.selected) {

@@ -3,6 +3,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { GameClient, UiState } from "../game/GameClient.ts";
 import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./Hud.module.css";
+import items from "./Items.module.css";
 import ui from "./ui.module.css";
 
 interface Props {
@@ -24,6 +25,8 @@ const EDIT_HELP = [
   "help.backToPlay",
 ] as const;
 
+const PLACING_HELP = ["help.placeItem", "help.pan", "help.cancel"] as const;
+
 function toggleFullscreen() {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen();
@@ -32,6 +35,10 @@ function toggleFullscreen() {
 export function Hud({ client, ui: state }: Props) {
   const intl = useIntl();
   const edit = state.mode === "edit";
+  const placing = state.itemView?.view === "placing" ? state.itemView : null;
+  const placedItem = state.items.find(({ id }) => id === placing?.id);
+  const help = placing ? PLACING_HELP : edit ? EDIT_HELP : PLAY_HELP;
+  const panelOpen = edit && (state.selected || (state.itemView && !placing));
 
   return (
     <>
@@ -88,13 +95,27 @@ export function Hud({ client, ui: state }: Props) {
           <FormattedMessage id="hud.logout" />
         </button>
       </div>
-      {/* The tile editor covers this corner. */}
-      {!state.selected && <FooterLinks className={styles.legal} />}
+      {/* The panels cover this side. */}
+      {!panelOpen && <FooterLinks className={styles.legal} />}
+      {edit && !panelOpen && (
+        <button
+          className={`${ui.button} ${placing ? "" : ui.primary} ${items.open}`}
+          onClick={() => client.openItems(placing?.id)}
+          aria-label={intl.formatMessage({
+            id: placing ? "items.cancelPlacing" : "items.open",
+          })}
+          title={intl.formatMessage({
+            id: placing ? "items.cancelPlacing" : "items.open",
+          })}
+        >
+          {placing ? "×" : "+"}
+        </button>
+      )}
 
       <div className={`${ui.panel} ${styles.help}`}>
-        {(edit ? EDIT_HELP : PLAY_HELP).map((id) => (
+        {help.map((id) => (
           <span key={id}>
-            <FormattedMessage id={id} />
+            <FormattedMessage id={id} values={{ item: placedItem?.name }} />
           </span>
         ))}
         {edit && state.hovered && (

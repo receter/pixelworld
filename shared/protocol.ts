@@ -36,6 +36,8 @@ export const MAX_LIBRARY_NAME = 40;
 /** The names players can choose when they sign up. */
 export const PLAYER_NAME_PATTERN = /^[A-Za-z0-9_-]{3,16}$/;
 
+export const MAX_ITEM_NAME = 40;
+
 export const MAX_INTERACTION_TEXT = 160;
 
 /** What happens when a player interacts with a tile. More kinds can follow. */
@@ -96,6 +98,29 @@ export type LibraryItem = LibraryContent & {
   createdBy: string | null;
 };
 
+/** Using a consumable makes it disappear, a pickup goes into the inventory. */
+export const ITEM_KINDS = ["consumable", "pickup"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+
+/**
+ * An item as it is drawn once and then placed many times. Placed items only
+ * refer to it, so changing it changes all of them.
+ */
+export interface Item {
+  id: number;
+  name: string;
+  kind: ItemKind;
+  /** Like the pixels of a top layer: as large as a tile, and see-through. */
+  pixels: string;
+}
+
+/** Where an item lies. There is at most one in each cell. */
+export interface PlacedItem {
+  x: number;
+  y: number;
+  itemId: number;
+}
+
 export interface PlayerState {
   id: number;
   name: string;
@@ -144,7 +169,11 @@ export type ClientMessage =
     } & LibraryContent)
   /** Puts a library tile first in this player's own order. */
   | { t: "libraryUse"; id: number }
-  | { t: "libraryDelete"; id: number };
+  | { t: "libraryDelete"; id: number }
+  /** Changes the item with this id, or creates one when it is null. */
+  | ({ t: "itemSave"; id: number | null } & Omit<Item, "id">)
+  | ({ t: "placeItem" } & PlacedItem)
+  | { t: "removeItem"; x: number; y: number };
 
 /** Why the server refused something. The client has a text for each language. */
 export type ErrorCode =
@@ -166,7 +195,9 @@ export type ErrorCode =
   | "googleAlreadyConnected"
   | "invalidTile"
   | "originFixed"
-  | "invalidLibraryTile";
+  | "invalidLibraryTile"
+  | "invalidItem"
+  | "cellOccupied";
 
 export type ServerMessage =
   | { t: "authError"; error: ErrorCode }
@@ -184,6 +215,8 @@ export type ServerMessage =
       tiles: TileData[];
       /** The tiles this player used last come first. */
       library: LibraryItem[];
+      items: Item[];
+      placedItems: PlacedItem[];
       players: PlayerState[];
       texts: WorldText[];
     }
@@ -200,5 +233,9 @@ export type ServerMessage =
   /** A new library tile, or a new version of one. */
   | { t: "librarySaved"; item: LibraryItem; by: number }
   | { t: "libraryDeleted"; id: number }
+  /** A new item, or a new version of one. */
+  | { t: "itemSaved"; item: Item; by: number }
+  | { t: "itemPlaced"; placed: PlacedItem; by: number }
+  | { t: "itemRemoved"; x: number; y: number }
   | { t: "error"; error: ErrorCode }
   | { t: "kicked"; error: ErrorCode };

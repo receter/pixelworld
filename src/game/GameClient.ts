@@ -8,8 +8,11 @@ import {
   type Dir,
   type ErrorCode,
   type Interaction,
+  type Item,
+  type ItemKind,
   type Layer,
   type LibraryItem,
+  type PlacedItem,
   type PlayerState,
   type ServerMessage,
   type TileData,
@@ -74,6 +77,17 @@ export type TileContent =
     })
   | null;
 
+/**
+ * What is open behind the plus button. `waiting` is set from asking the server
+ * for something until it answers.
+ */
+export type ItemView =
+  | { view: "library"; selected: number | null }
+  /** Without an id, a new item is drawn. */
+  | { view: "editor"; id: number | null; waiting: boolean }
+  /** The next click on a cell places the item. */
+  | { view: "placing"; id: number; waiting: boolean };
+
 /** Something to tell the player: the text is the message `notice.<code>`. */
 export type Notice =
   ErrorCode | "unreachable" | "googleFailed" | "googleOff" | "googleConnected";
@@ -97,7 +111,11 @@ export interface UiState {
   /** The cell the player stands on. */
   position: Cell;
   library: LibraryItem[];
+  /** The ones created last come first. */
+  items: Item[];
+  itemView: ItemView | null;
   playerCount: number;
+  /** Counts changes of tiles and placed items. */
   tilesVersion: number;
   /** Counts how often another player changed the selected cell. */
   selectedChanges: number;
@@ -128,6 +146,10 @@ function readSession(): { token: string; name: string } | null {
 export class GameClient {
   readonly worldName: string;
   readonly tiles = new Map<string, Tile>();
+  /** By cell, like the tiles. */
+  readonly placedItems = new Map<string, PlacedItem>();
+  /** The picture of every item, by its id. */
+  readonly itemCanvases = new Map<number, HTMLCanvasElement>();
   readonly others = new Map<number, Walker>();
   /** Texts showing in the world right now. The server adds and removes them. */
   readonly texts = new Map<number, WorldText>();
@@ -171,6 +193,8 @@ export class GameClient {
       newTopHides: false,
       position: { x: 0, y: 0 },
       library: [],
+      items: [],
+      itemView: null,
       playerCount: 0,
       tilesVersion: 0,
       selectedChanges: 0,
@@ -428,7 +452,16 @@ export class GameClient {
           library: this.ui.library.filter((item) => item.id !== message.id),
         });
         return;
+      case "itemSaved":
+        return this.onItemSaved(message.item, message.by);
+      case "itemPlaced":
+        return this.onItemPlaced(message.placed, message.by);
+      case "itemRemoved":
+        this.placedItems.delete(tileKey(message.x, message.y));
+        this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
+        return;
       case "error":
+        this.stopWaiting();
         this.showToast(message.error);
         return;
     }
@@ -454,6 +487,13 @@ export class GameClient {
     this.tileSize = message.world.tileSize;
     this.tiles.clear();
     for (const tile of message.tiles) this.putTile(tile, decodeTile(tile));
+    this.itemCanvases.clear();
+    for (const item of message.items) this.drawItem(item);
+    this.placedItems.clear();
+    for (const placed of message.placedItems) {
+      this.placedItems.set(tileKey(placed.x, placed.y), placed);
+    }
+    this.stopWaiting(); // an answer may have been lost with the connection
     this.texts.clear();
     for (const text of message.texts) this.texts.set(text.id, text);
     this.others.clear();
@@ -472,6 +512,7 @@ export class GameClient {
       hasGoogle: message.hasGoogle,
       world: message.world,
       library: message.library,
+      items: message.items,
       position: cellAt(message.you, this.tileSize),
       playerCount: this.others.size + 1,
       tilesVersion: this.ui.tilesVersion + 1,
@@ -504,6 +545,36 @@ export class GameClient {
       tilesVersion: tilesVersion + 1,
       selectedChanges: selectedChanges + (isSelected ? 1 : 0),
     });
+  }
+
+  private onItemSaved(item: Item, by: number) {
+    this.drawItem(item);
+    const { items, itemView } = this.ui;
+    const known = items.some(({ id }) => id === item.id);
+    this.setUi({
+      items: known
+        ? items.map((old) => (old.id === item.id ? item : old))
+        : [item, ...items],
+    });
+    if (by === this.me?.id && itemView?.view === "editor") {
+      this.setUi({ itemView: { view: "library", selected: item.id } });
+    }
+  }
+
+  private onItemPlaced(placed: PlacedItem, by: number) {
+    this.placedItems.set(tileKey(placed.x, placed.y), placed);
+    this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
+    if (by === this.me?.id && this.ui.itemView?.view === "placing") {
+      this.openItems(placed.itemId);
+    }
+  }
+
+  private drawItem({ id, pixels }: Item) {
+    const canvas = this.itemCanvases.get(id);
+    this.itemCanvases.set(
+      id,
+      pixelsToCanvas(decodePixels(pixels), this.tileSize, canvas),
+    );
   }
 
   private onPlayerMoved(message: Extract<ServerMessage, { t: "playerMoved" }>) {
@@ -567,6 +638,11 @@ export class GameClient {
     return this.tiles.get(tileKey(x, y));
   }
 
+  getItemAt(x: number, y: number): Item | undefined {
+    const placed = this.placedItems.get(tileKey(x, y));
+    return placed && this.ui.items.find(({ id }) => id === placed.itemId);
+  }
+
   /** What blocks players in a cell. */
   solidAt(x: number, y: number): boolean | Hitbox {
     return solidPart(this.getTile(x, y));
@@ -617,8 +693,15 @@ export class GameClient {
   // Edit mode
 
   setMode(mode: Mode) {
+    const { itemView } = this.ui;
     if (mode === this.ui.mode) return;
-    this.setUi({ mode, selected: null, hovered: null });
+    this.setUi({
+      mode,
+      selected: null,
+      hovered: null,
+      // A drawing that isn't saved yet is still there when coming back.
+      itemView: itemView?.view === "editor" ? itemView : null,
+    });
   }
 
   toggleMode() {
@@ -631,11 +714,22 @@ export class GameClient {
     this.setUi({ hovered: cell });
   }
 
-  select(cell: Cell) {
+  clickCell(cell: Cell) {
+    const { itemView } = this.ui;
+    if (itemView?.view === "placing") this.placeItem(itemView.id, cell);
+    // The item editor is only left on purpose, or the drawing would be lost.
+    else if (itemView?.view !== "editor") this.select(cell);
+  }
+
+  private select(cell: Cell) {
     const current = this.ui.selected;
     if (current?.x === cell.x && current?.y === cell.y) return;
     // Only sorted when an editor opens, so tiles don't move while choosing one.
-    this.setUi({ selected: cell, library: this.sortedLibrary() });
+    this.setUi({
+      selected: cell,
+      library: this.sortedLibrary(),
+      itemView: null,
+    });
   }
 
   setLayer(layer: Layer) {
@@ -751,6 +845,52 @@ export class GameClient {
 
   deleteFromLibrary(id: number) {
     this.send({ t: "libraryDelete", id });
+  }
+
+  // Items
+
+  openItems(selected: number | null = null) {
+    this.setUi({ itemView: { view: "library", selected }, selected: null });
+  }
+
+  closeItems() {
+    this.setUi({ itemView: null });
+  }
+
+  /** Without an id, to draw a new one. */
+  editItem(id: number | null) {
+    this.setUi({ itemView: { view: "editor", id, waiting: false } });
+  }
+
+  startPlacing(id: number) {
+    this.setUi({ itemView: { view: "placing", id, waiting: false } });
+  }
+
+  /** The item editor closes once the server has saved the item. */
+  saveItem(id: number | null, name: string, kind: ItemKind, pixels: Pixels) {
+    this.setUi({ itemView: { view: "editor", id, waiting: true } });
+    const encoded = encodePixels(pixels);
+    this.send({ t: "itemSave", id, name, kind, pixels: encoded });
+  }
+
+  /** The library opens again once the server has placed the item. */
+  private placeItem(itemId: number, { x, y }: Cell) {
+    const { itemView } = this.ui;
+    // A double click must not place two.
+    if (itemView?.view !== "placing" || itemView.waiting) return;
+    this.setUi({ itemView: { ...itemView, waiting: true } });
+    this.send({ t: "placeItem", x, y, itemId });
+  }
+
+  removeItem({ x, y }: Cell) {
+    this.send({ t: "removeItem", x, y });
+  }
+
+  private stopWaiting() {
+    const { itemView } = this.ui;
+    if (itemView && itemView.view !== "library") {
+      this.setUi({ itemView: { ...itemView, waiting: false } });
+    }
   }
 }
 
