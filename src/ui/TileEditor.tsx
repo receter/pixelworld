@@ -3,18 +3,28 @@ import { FormattedMessage, useIntl } from "react-intl";
 
 import { HITBOX } from "../../shared/movement.ts";
 import {
+  type Animation,
+  DEFAULT_FPS,
   type Interaction,
   isOrigin,
   type Layer,
   type LibraryItem,
+  MAX_FRAMES,
   MAX_LIBRARY_NAME,
 } from "../../shared/protocol.ts";
+import {
+  type AnimationContent,
+  decodeAnimation,
+  encodeAnimation,
+  framesOf,
+} from "../game/animation.ts";
 import {
   type Cell,
   decodeTop,
   type EditLayer,
   type GameClient,
   type TileContent,
+  type TopContent,
 } from "../game/GameClient.ts";
 import {
   BLOCKED_COLOR,
@@ -31,6 +41,7 @@ import {
   type Rgba,
   TRANSPARENT,
 } from "../game/pixels.ts";
+import { AnimationOptions, FrameStrip } from "./AnimationOptions.tsx";
 import { InteractionOptions } from "./InteractionOptions.tsx";
 import { LayerSelect } from "./LayerSelect.tsx";
 import { PaintCanvas } from "./PaintCanvas.tsx";
@@ -47,10 +58,25 @@ import { usePaintTools } from "./usePaintTools.ts";
 
 /** How strong a layer is drawn while painting something else above it. */
 const DIMMED = 0.4;
+/** How strong the onion skin shows the frame before the one being painted. */
+const ONION = 0.35;
+const ONION_KEY = "pixelworld.onion";
 
 type BasedOn = Record<Layer, number | null>;
 
 // Helpers
+
+/** A layer's pixels and its animation, as a tile and a library tile have them. */
+type Picture = { pixels: Pixels; animation: AnimationContent | null };
+
+const samePicture = (
+  picture: Picture,
+  pixels: string,
+  animation: Animation | null,
+) =>
+  encodePixels(picture.pixels) === pixels &&
+  JSON.stringify(encodeAnimation(picture.animation)) ===
+    JSON.stringify(animation);
 
 /** Whether the layer looks exactly as using the library tile makes it. */
 function matchesLibraryTile(
@@ -60,16 +86,34 @@ function matchesLibraryTile(
 ): boolean {
   if (!content) return false;
   if (item.layer === "top") {
-    return !!content.top && encodePixels(content.top.pixels) === item.pixels;
+    return (
+      !!content.top && samePicture(content.top, item.pixels, item.animation)
+    );
   }
   const walkable = origin || item.walkable;
   const hitbox = walkable ? null : item.hitbox;
   return (
-    encodePixels(content.pixels) === item.pixels &&
+    samePicture(content, item.pixels, item.animation) &&
     content.walkable === walkable &&
     (content.hitbox && encodePixels(content.hitbox)) === hitbox
   );
 }
+
+/** The layer with one of its frames replaced; the first is its pixels. */
+function withFrame(picture: Picture, index: number, next: Pixels): Picture {
+  const { pixels, animation } = picture;
+  if (index === 0 || !animation) return { pixels: next, animation };
+  const frames = animation.frames.with(index - 1, next);
+  return { pixels, animation: { ...animation, frames } };
+}
+
+/** The frame a neighbor shows next to frame `index`: they loop at their own length. */
+const frameOf = (picture: Picture, index: number): Pixels => {
+  const frames = framesOf(picture.pixels, picture.animation);
+  return frames[index % frames.length];
+};
+const canvasOf = (drawn: { canvases: HTMLCanvasElement[] }, index: number) =>
+  drawn.canvases[index % drawn.canvases.length];
 
 /**
  * Fills the canvas with the cell and its neighbors, the cell starting at
@@ -81,6 +125,10 @@ function drawSurroundings(
   cell: Cell,
   offset: number,
   view: EditLayer,
+  /** Of the layer being painted; the neighbors show theirs at the same time. */
+  frame: number,
+  /** Draws the frame before it faintly over the cell. */
+  onion: boolean,
 ) {
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -92,17 +140,33 @@ function drawSurroundings(
       const x = offset + dx * size;
       const y = offset + dy * size;
       ctx.globalAlpha = view === "top" ? DIMMED : 1;
-      ctx.drawImage(tile.canvas, x, y);
+      ctx.drawImage(canvasOf(tile, frame), x, y);
       ctx.globalAlpha = 1;
       if (view === "hitbox") {
         const pixels = hitboxToPixels(tile, size);
         ctx.drawImage(pixelsToCanvas(pixels, size), x, y);
       } else if (tile.top && view === "top") {
-        ctx.drawImage(tile.top.canvas, x, y);
+        ctx.drawImage(canvasOf(tile.top, frame), x, y);
       }
     }
   }
+  const tile = client.getTile(cell.x, cell.y);
+  const layer = view === "top" ? tile?.top : tile;
+  if (onion && view !== "hitbox" && layer && layer.canvases.length > 1) {
+    // Animations loop, so before the first frame comes the last one.
+    const count = layer.canvases.length;
+    ctx.globalAlpha = ONION;
+    ctx.drawImage(layer.canvases[(frame + count - 1) % count], offset, offset);
+    ctx.globalAlpha = 1;
+  }
 }
+
+/** Without the canvases the world draws it with. */
+const topContent = ({
+  pixels,
+  hideWhenUnder,
+  animation,
+}: TopContent): TopContent => ({ pixels, hideWhenUnder, animation });
 
 // The editor
 
@@ -164,6 +228,21 @@ export function TileEditor({
   const [confirmRemove, setConfirmRemove] = useArmed();
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
+  /** The frame being painted, per layer. */
+  const [frames, setFrames] = useState<Record<Layer, number>>({
+    bottom: 0,
+    top: 0,
+  });
+  const [onion, setOnion] = useState(
+    () => localStorage.getItem(ONION_KEY) !== "off",
+  );
+  const picture: Picture | null =
+    pictureLayer === "top" ? (tile?.top ?? null) : (tile ?? null);
+  const frameCount = picture ? 1 + (picture.animation?.frames.length ?? 0) : 1;
+  // Undo or another player can take frames away.
+  const frame = Math.min(frames[pictureLayer], frameCount - 1);
+  const selectFrame = (index: number) =>
+    setFrames({ ...frames, [pictureLayer]: index });
 
   const libraryItems = library.filter((item) => item.layer === pictureLayer);
   const sameName = libraryItems.filter(
@@ -216,6 +295,7 @@ export function TileEditor({
   const contentOrNew = (): NonNullable<TileContent> =>
     currentContent() ?? {
       pixels: blankPixels(tileSize),
+      animation: null,
       walkable,
       hitbox: null,
       interaction: null,
@@ -224,8 +304,9 @@ export function TileEditor({
   const currentPixels = () => {
     const content = contentOrNew();
     if (view === "hitbox") return hitboxToPixels(content, tileSize);
-    if (view === "bottom") return content.pixels;
-    return content.top?.pixels ?? blankPixels(tileSize, TRANSPARENT);
+    if (view === "bottom") return frameOf(content, frame);
+    const { top } = content;
+    return top ? frameOf(top, frame) : blankPixels(tileSize, TRANSPARENT);
   };
 
   const edit = (content: TileContent, undoStep = true) => {
@@ -248,9 +329,70 @@ export function TileEditor({
 
   const changeHideWhenUnder = (next: boolean) => {
     client.setNewTopHides(next);
-    if (tile?.top) {
-      change({ top: { pixels: tile.top.pixels, hideWhenUnder: next } });
+    const top = currentContent()?.top;
+    if (top) change({ top: { ...topContent(top), hideWhenUnder: next } });
+  };
+
+  // Animation, of the layer being painted
+
+  const currentPicture = (): Picture | null => {
+    const content = currentContent();
+    return pictureLayer === "top" ? (content?.top ?? null) : content;
+  };
+
+  /** Changes the pixels and frames of the layer, if it is there. */
+  const changePicture = (next: Picture, undoStep = true) => {
+    const content = currentContent();
+    if (pictureLayer === "bottom") {
+      if (content) change(next, undoStep);
+    } else if (content?.top) {
+      change({ top: { ...topContent(content.top), ...next } }, undoStep);
     }
+  };
+
+  /** Null takes the animation away, and the frames after the first. */
+  const changeAnimation = (
+    animation: AnimationContent | null,
+    undoStep = true,
+  ) => {
+    const current = currentPicture();
+    if (current) changePicture({ pixels: current.pixels, animation }, undoStep);
+  };
+
+  const toggleAnimation = (on: boolean) => {
+    changeAnimation(on ? { fps: DEFAULT_FPS, frames: [] } : null);
+    selectFrame(0);
+  };
+
+  /** A copy of the last frame, at the end. */
+  const addFrame = () => {
+    const current = currentPicture();
+    if (!current?.animation || frameCount >= MAX_FRAMES) return;
+    const all = framesOf(current.pixels, current.animation);
+    const frames = [...current.animation.frames, all.at(-1)!.slice()];
+    changeAnimation({ ...current.animation, frames });
+    selectFrame(frames.length);
+  };
+
+  const deleteFrame = (index: number) => {
+    const current = currentPicture();
+    if (!current?.animation || frameCount < 2) return;
+    const [pixels, ...frames] = framesOf(
+      current.pixels,
+      current.animation,
+    ).toSpliced(index, 1);
+    changePicture({ pixels, animation: { ...current.animation, frames } });
+    selectFrame(Math.max(0, index - 1));
+  };
+
+  const changeFps = (fps: number, undoStep: boolean) => {
+    const animation = currentPicture()?.animation;
+    if (animation) changeAnimation({ ...animation, fps }, undoStep);
+  };
+
+  const changeOnion = (next: boolean) => {
+    setOnion(next);
+    localStorage.setItem(ONION_KEY, next ? "on" : "off");
   };
 
   const remove = () => {
@@ -274,12 +416,14 @@ export function TileEditor({
       !matchesLibraryTile(before, item, origin) &&
       !(previous && matchesLibraryTile(before, previous, origin));
     setReplacedBy(replacesWork ? item.id : null);
+    setFrames({ ...frames, [item.layer]: 0 });
     if (item.layer === "top") {
       change({ top: decodeTop(item) });
     } else {
       const walkable = origin || item.walkable;
       change({
         pixels: decodePixels(item.pixels),
+        animation: decodeAnimation(item.animation),
         walkable,
         hitbox: walkable || !item.hitbox ? null : decodePixels(item.hitbox),
       });
@@ -327,9 +471,14 @@ export function TileEditor({
 
   const paint = (pixels: Pixels, undoStep: boolean) => {
     if (view === "hitbox") return change(pixelsToHitbox(pixels), undoStep);
-    if (view === "bottom") return change({ pixels }, undoStep);
-    const hideWhenUnder = currentContent()?.top?.hideWhenUnder ?? newTopHides;
-    change({ top: { pixels, hideWhenUnder } }, undoStep);
+    const content = contentOrNew();
+    if (view === "bottom") {
+      return change(withFrame(content, frame, pixels), undoStep);
+    }
+    const top = content.top
+      ? topContent(content.top)
+      : { pixels, hideWhenUnder: newTopHides, animation: null };
+    change({ top: { ...top, ...withFrame(top, frame, pixels) } }, undoStep);
   };
 
   /** The color of a pixel of this tile or, outside of it, of a neighboring one. */
@@ -340,10 +489,10 @@ export function TileEditor({
     if (!source) return [0, 0, 0, 255];
     const inSource = { x: x - dx * tileSize, y: y - dy * tileSize };
     if (view === "top" && source.top) {
-      const color = colorAt(source.top.pixels, inSource);
+      const color = colorAt(frameOf(source.top, frame), inSource);
       if (color[3] > 0) return color;
     }
-    return colorAt(source.pixels, inSource);
+    return colorAt(frameOf(source, frame), inSource);
   };
 
   // Layout
@@ -374,12 +523,24 @@ export function TileEditor({
             getPixels={currentPixels}
             onPaint={paint}
             colorAt={worldColorAt}
-            draw={(ctx) => drawSurroundings(ctx, client, cell, 1, view)}
-            version={`${tilesVersion} ${view}`}
+            draw={(ctx) =>
+              drawSurroundings(ctx, client, cell, 1, view, frame, onion)
+            }
+            version={`${tilesVersion} ${view} ${frame} ${onion}`}
             target={view}
             guide={foot}
             history={history}
           />
+          {view !== "hitbox" && picture?.animation && (
+            <FrameStrip
+              frames={framesOf(picture.pixels, picture.animation)}
+              tileSize={tileSize}
+              selected={frame}
+              onSelect={selectFrame}
+              onAdd={addFrame}
+              onDelete={() => deleteFrame(frame)}
+            />
+          )}
           <p className={panel.hint}>
             {view === "hitbox" ? (
               <FormattedMessage id="editor.hitboxHint" values={HITBOX} />
@@ -409,6 +570,17 @@ export function TileEditor({
               client.setLayer(id);
             }}
           />
+
+          {view !== "hitbox" && (
+            <AnimationOptions
+              animation={picture?.animation ?? null}
+              painted={!!picture}
+              onion={onion}
+              onToggle={toggleAnimation}
+              onFps={changeFps}
+              onOnion={changeOnion}
+            />
+          )}
 
           {view === "top" && (
             <section className={panel.section}>
@@ -658,7 +830,7 @@ function LibraryEntry({
         onClick={onUse}
         title={title.filter(Boolean).join(" · ")}
       >
-        <Thumbnail pixels={item.pixels} />
+        <Thumbnail pixels={item.pixels} animation={item.animation} />
         <span className={panel.entryName}>{name}</span>
       </button>
       <button

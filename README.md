@@ -223,6 +223,14 @@ eraser frees it again. The rest can be walked on if the player's feet fit, 12 ×
 pixels. "Players can walk here" frees or blocks the whole tile at once. The hitbox is
 saved with the bottom layer.
 
+**Animation:** with "Animate", the top or the bottom layer plays frames one after the
+other, up to 12. They show under the canvas: click one to paint it, and the plus adds a
+copy of the last one at the end. "Speed" sets the frames per second, and the onion skin
+shows the frame before faintly while you paint. Everyone sees the same frame at the same
+time, so tiles with the same speed stay in step, for example water over several tiles.
+The hitbox stays the same in all frames. Animations play in the world, also in edit
+mode, and in the library.
+
 **Library:** each layer has its own. Click a library tile to paint it into the cell
 you're editing; the ones you used last come first. The other layer stays as it is. On
 the bottom layer, the hitbox and whether players can walk there are saved too. If that

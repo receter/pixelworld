@@ -4,6 +4,7 @@ import {
   interactionTarget,
 } from "../../shared/interaction.ts";
 import { cellAt, type Hitbox, solidPart } from "../../shared/movement.ts";
+import { applyRuns, pixelRuns, type TileState } from "../../shared/patch.ts";
 import {
   type Arrival,
   type ClientMessage,
@@ -24,25 +25,50 @@ import {
   type WorldText,
 } from "../../shared/protocol.ts";
 import { canBuild, type PublicRole, type Role } from "../../shared/worlds.ts";
+import {
+  type AnimationContent,
+  decodeAnimation,
+  encodeAnimation,
+  framesOf,
+} from "./animation.ts";
 import { footLine, hitboxToPixels } from "./hitbox.ts";
 import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
+import {
+  applyChange,
+  bytesOf,
+  type Change,
+  changeBetween,
+  CODEC,
+  contentOf,
+  pixelsOf,
+  stateOf,
+} from "./tileSync.ts";
 
 export interface TopContent {
   pixels: Pixels;
   hideWhenUnder: boolean;
+  animation: AnimationContent | null;
 }
 
-export interface Tile {
+/** A layer as it is drawn: one canvas per frame, see `canvasAt`. */
+interface Drawn {
+  /** The first frame. */
+  canvas: HTMLCanvasElement;
+  canvases: HTMLCanvasElement[];
+}
+
+export interface Tile extends Drawn {
   x: number;
   y: number;
   pixels: Pixels;
+  /** Of the bottom layer, whose hitbox doesn't change with it. */
+  animation: AnimationContent | null;
   walkable: boolean;
   /** Null when the tile is walkable or blocks as a whole. */
   hitbox: Uint8ClampedArray<ArrayBuffer> | null;
   interaction: Interaction | null;
-  top: (TopContent & { canvas: HTMLCanvasElement }) | null;
-  canvas: HTMLCanvasElement;
+  top: (TopContent & Drawn) | null;
   /** The hitbox as it is shown in edit mode. */
   hitboxCanvas: HTMLCanvasElement | null;
   /** Where the top layer stands, see `footLine`. */
@@ -73,6 +99,21 @@ export interface Walker {
   lastY: number;
 }
 
+/**
+ * Our edits of a cell on their way. The tile shown is `sent` with what we
+ * changed since, which goes out next.
+ */
+interface CellEdits {
+  cell: Cell;
+  /** The tile as the server has it, as far as we know. */
+  server: TileState | null;
+  /** Sent, and not answered yet, in order. */
+  pending: Change[];
+  /** What the server will have once it has applied them. */
+  sent: TileState | null;
+  timer?: number;
+}
+
 export type Status = "loggedOut" | "connecting" | "online" | "reconnecting";
 export type Mode = "play" | "edit";
 export type Cell = { x: number; y: number };
@@ -88,7 +129,10 @@ export type EditLayer = Layer | "hitbox";
 
 /** What a cell holds; null is an empty cell. */
 export type TileContent =
-  | (Pick<Tile, "pixels" | "walkable" | "hitbox" | "interaction"> & {
+  | (Pick<
+      Tile,
+      "pixels" | "animation" | "walkable" | "hitbox" | "interaction"
+    > & {
       top: TopContent | null;
     })
   | null;
@@ -203,25 +247,15 @@ export class GameClient {
   private connectGoogleOnWelcome = false;
   /** The profile picture changed, but the server doesn't have it yet. */
   private avatarUnsent = false;
+  /** The profile picture as the server has it, which changes are sent against. */
+  private avatarSent: Pixels | null = null;
   private characterUnsent = false;
   private avatarTimer: number | null = null;
   private reconnectAttempt = 0;
   private reconnectTimer: number | undefined;
   private toastTimer: number | undefined;
-  /**
-   * Cells with edits of ours that the server hasn't confirmed yet. `refused`
-   * says the server turned one down, so the cell takes its last answer.
-   */
-  private edits = new Map<
-    string,
-    {
-      cell: Cell;
-      unconfirmed: number;
-      unsent: boolean;
-      refused?: boolean;
-      timer?: number;
-    }
-  >();
+  /** Cells with edits of ours that the server hasn't answered yet. */
+  private edits = new Map<string, CellEdits>();
   /** Library tiles used since the library was last sorted, oldest first. */
   private usedTiles: number[] = [];
   private listeners = new Set<() => void>();
@@ -404,7 +438,6 @@ export class GameClient {
    */
   private flushEdits() {
     for (const [key, edit] of this.edits) {
-      if (!edit.unsent) continue;
       window.clearTimeout(edit.timer);
       this.sendEdit(key);
     }
@@ -444,7 +477,14 @@ export class GameClient {
     this.avatarTimer = null;
     const { avatar } = this.ui;
     if (!avatar || this.ws?.readyState !== WebSocket.OPEN) return;
-    this.send({ t: "setAvatar", pixels: encodePixels(avatar) });
+    const sent = this.avatarSent;
+    const runs = sent && pixelRuns(bytesOf(sent), bytesOf(avatar));
+    if (runs && runs.length < avatar.length) {
+      this.send({ t: "patchAvatar", runs: CODEC.encode(runs) });
+    } else if (!sent || runs) {
+      this.send({ t: "setAvatar", pixels: encodePixels(avatar) });
+    }
+    this.avatarSent = avatar;
     this.avatarUnsent = false;
   }
 
@@ -571,21 +611,27 @@ export class GameClient {
         return;
       case "tile": {
         const { x, y } = message.tile;
-        const content = decodeTile(message.tile);
-        return this.onTileChanged({ x, y }, content, message.by);
+        const whole = stateOf(decodeTile(message.tile) ?? undefined);
+        return this.onTileChanged({ x, y }, { whole }, message.by);
+      }
+      case "tilePatched": {
+        const { x, y, patch, by } = message;
+        return this.onTileChanged({ x, y }, { patch }, by);
       }
       case "tileCleared":
         return this.onTileChanged(
           { x: message.x, y: message.y },
-          null,
+          { whole: null },
           message.by,
         );
-      case "editRefused":
+      case "editRefused": {
         this.showToast(message.error);
+        const tile = message.tile && decodeTile(message.tile);
         return this.onEditRefused(
           { x: message.x, y: message.y },
-          message.tile && decodeTile(message.tile),
+          stateOf(tile ?? undefined),
         );
+      }
       case "playerJoined": {
         const { player } = message;
         this.others.set(player.id, walkerFrom(player));
@@ -599,6 +645,13 @@ export class GameClient {
       case "playerAvatar":
         this.avatars.set(message.id, decodePixels(message.avatar));
         return this.updatePlayers();
+      case "playerAvatarPatched": {
+        const avatar = this.avatars.get(message.id);
+        const next =
+          avatar && applyRuns(bytesOf(avatar), CODEC.decode(message.runs));
+        if (next) this.avatars.set(message.id, pixelsOf(next));
+        return this.updatePlayers();
+      }
       case "playerCharacter": {
         const walker = this.others.get(message.id);
         if (walker) walker.character = message.character;
@@ -667,6 +720,12 @@ export class GameClient {
       case "error":
         this.stopWaiting();
         this.showToast(message.error);
+        // The server didn't have the picture we changed: send all of it.
+        if (message.error === "invalidAvatar" && this.avatarSent) {
+          this.avatarSent = null;
+          this.avatarUnsent = true;
+          this.sendAvatar();
+        }
         return;
     }
   }
@@ -677,14 +736,19 @@ export class GameClient {
       JSON.stringify({ token: message.token, name: message.you.name }),
     );
     // Edits the server may have missed while the connection was down, if we
-    // are back in the world they were made in.
+    // are back in the world they were made in: all we changed since what we
+    // last knew of the server, to apply to what it has now.
     const missed =
       this.ui.status === "reconnecting" &&
       message.world.name === this.ui.world?.name
-        ? [...this.edits.values()].map(({ cell }) => ({
-            cell,
-            content: this.getTile(cell.x, cell.y) ?? null,
-          }))
+        ? [...this.edits.values()].map(({ cell, server }) => {
+            const local = this.getTile(cell.x, cell.y);
+            return {
+              cell,
+              local,
+              change: changeBetween(server, stateOf(local)),
+            };
+          })
         : [];
     for (const edit of this.edits.values()) window.clearTimeout(edit.timer);
     this.edits.clear();
@@ -712,6 +776,7 @@ export class GameClient {
       this.avatars.set(player.id, decodeAvatar(player.avatar));
     }
     this.me = walkerFrom(message.you);
+    this.avatarSent = message.avatar ? decodePixels(message.avatar) : null;
     // A change that didn't get through yet wins.
     if (this.characterUnsent) this.me.character = this.ui.character;
     const { x, y, dir } = message.you;
@@ -746,7 +811,16 @@ export class GameClient {
       this.setUi({ selected: null, hovered: null, itemView: null });
       if (this.ui.menu === "world") this.send({ t: "worldMenu" });
     }
-    for (const { cell, content } of missed) this.editTile(cell, content);
+    for (const { cell, local, change } of missed) {
+      if (!change) continue;
+      const now = stateOf(this.getTile(cell.x, cell.y));
+      const merged = applyChange(now, change, this.frameBytes());
+      // If ours doesn't fit what is there now, ours as it was.
+      this.editTile(
+        cell,
+        merged === undefined ? (local ?? null) : contentOf(merged),
+      );
+    }
     if (this.avatarUnsent) this.sendAvatar();
     if (this.characterUnsent) this.setCharacter(this.ui.character);
     if (this.connectGoogleOnWelcome) {
@@ -755,44 +829,76 @@ export class GameClient {
     }
   }
 
-  private onTileChanged(cell: Cell, content: TileContent, by: number) {
+  /**
+   * A change the server applied, ours or someone else's. Ours that it
+   * hasn't applied yet come after it there, so they go on top of it here.
+   */
+  private onTileChanged(cell: Cell, change: Change, by: number) {
     const key = tileKey(cell.x, cell.y);
     const edit = this.edits.get(key);
-    if (by === this.me?.id) {
-      // Our own edit coming back. It is on screen already, maybe with newer
-      // changes on top, so there is nothing to apply, unless a later one was
-      // refused and this is the last answer.
-      if (edit) {
-        edit.unconfirmed--;
-        if (edit.refused && edit.unconfirmed === 0)
-          this.showTile(cell, content);
-        this.forgetEditIfDone(key);
-      }
+    const mine = by === this.me?.id;
+    if (!edit) {
+      // An answer to something from before a reconnect has nothing to do.
+      if (mine) return;
+      const before = stateOf(this.getTile(cell.x, cell.y));
+      const after = applyChange(before, change, this.frameBytes());
+      if (after !== undefined) this.showTile(cell, contentOf(after));
       return;
     }
-    // The server will process our edit after this one, so ours wins.
-    if (edit && (edit.unsent || edit.unconfirmed > 0)) return;
-    this.showTile(cell, content);
+    const server = applyChange(edit.server, change, this.frameBytes());
+    if (mine) edit.pending.shift();
+    this.rebase(key, server === undefined ? edit.server : server, !mine, true);
   }
 
   /**
-   * One of our edits wasn't applied: the cell shows what the server has, and
-   * we stop sending what we had.
+   * One of our edits wasn't applied: the cell shows what the server has, with
+   * ours still on the way, and we stop sending what we had.
    */
-  private onEditRefused(cell: Cell, content: TileContent) {
+  private onEditRefused(cell: Cell, server: TileState | null) {
     const key = tileKey(cell.x, cell.y);
     const edit = this.edits.get(key);
-    if (edit) {
-      edit.unconfirmed = Math.max(0, edit.unconfirmed - 1);
-      edit.unsent = false;
-      edit.refused = true;
-      window.clearTimeout(edit.timer);
-      edit.timer = undefined;
-      this.forgetEditIfDone(key);
-      // Answers to edits sent after this one are still on the way.
-      if (edit.unconfirmed > 0) return;
+    if (!edit) return this.showTile(cell, contentOf(server));
+    edit.pending.shift();
+    window.clearTimeout(edit.timer);
+    edit.timer = undefined;
+    this.rebase(key, server, true, false);
+  }
+
+  /**
+   * Shows what the server has with our changes on top: the ones it hasn't
+   * answered yet, and with `keepUnsent` the ones not sent yet.
+   */
+  private rebase(
+    key: string,
+    server: TileState | null,
+    foreign: boolean,
+    keepUnsent: boolean,
+  ) {
+    const edit = this.edits.get(key)!;
+    const { cell } = edit;
+    const shown = stateOf(this.getTile(cell.x, cell.y));
+    const unsent = keepUnsent ? changeBetween(edit.sent, shown) : null;
+    const frameBytes = this.frameBytes();
+    edit.server = server;
+    // One that doesn't fit any more will be refused, so it is left out.
+    edit.sent = edit.pending.reduce(
+      (state, change) => applyChange(state, change, frameBytes) ?? state,
+      server,
+    );
+    const next = unsent
+      ? (applyChange(edit.sent, unsent, frameBytes) ?? shown)
+      : edit.sent;
+    if (foreign) this.showTile(cell, contentOf(next));
+    else if (changeBetween(shown, next)) {
+      this.putTile(cell, contentOf(next));
+      this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
     }
-    this.showTile(cell, content);
+    this.forgetEditIfDone(key);
+  }
+
+  /** How many bytes one frame of a layer has in this world. */
+  private frameBytes() {
+    return this.tileSize * this.tileSize * 4;
   }
 
   /** A change from the server, which the tile editor follows. */
@@ -863,12 +969,14 @@ export class GameClient {
       this.tiles.delete(key);
       return;
     }
-    const { pixels, walkable, hitbox, interaction, top } = content;
+    const { pixels, animation, walkable, hitbox, interaction, top } = content;
     const existing = this.tiles.get(key);
     this.tiles.set(key, {
       x,
       y,
       pixels,
+      animation,
+      ...this.drawFrames(pixels, animation, existing),
       walkable,
       hitbox,
       interaction,
@@ -880,16 +988,22 @@ export class GameClient {
         ),
       footLine: footLine({ walkable, hitbox }, this.tileSize),
       top: top && {
-        pixels: top.pixels,
-        hideWhenUnder: top.hideWhenUnder,
-        canvas: pixelsToCanvas(
-          top.pixels,
-          this.tileSize,
-          existing?.top?.canvas,
-        ),
+        ...top,
+        ...this.drawFrames(top.pixels, top.animation, existing?.top),
       },
-      canvas: pixelsToCanvas(pixels, this.tileSize, existing?.canvas),
     });
+  }
+
+  /** Into the canvases a layer had before, where there are enough. */
+  private drawFrames(
+    pixels: Pixels,
+    animation: AnimationContent | null,
+    before: Drawn | null | undefined,
+  ): Drawn {
+    const canvases = framesOf(pixels, animation).map((frame, i) =>
+      pixelsToCanvas(frame, this.tileSize, before?.canvases[i]),
+    );
+    return { canvas: canvases[0], canvases };
   }
 
   // World queries
@@ -1041,47 +1155,54 @@ export class GameClient {
    * EDIT_INTERVAL_MS per cell so that painting doesn't flood it.
    */
   editTile(cell: Cell, content: TileContent) {
+    const key = tileKey(cell.x, cell.y);
+    if (!this.edits.has(key)) {
+      // Nothing of ours is on the way, so the tile was the server's.
+      const server = stateOf(this.getTile(cell.x, cell.y));
+      this.edits.set(key, { cell, server, sent: server, pending: [] });
+    }
     this.putTile(cell, content);
     this.setUi({ tilesVersion: this.ui.tilesVersion + 1 });
-
-    const key = tileKey(cell.x, cell.y);
-    const edit = this.edits.get(key) ?? { cell, unconfirmed: 0, unsent: false };
-    this.edits.set(key, edit);
-    edit.unsent = true;
-    edit.refused = false;
-    if (edit.timer === undefined) this.sendEdit(key);
+    if (this.edits.get(key)!.timer === undefined) this.sendEdit(key);
   }
 
   private sendEdit(key: string) {
     const edit = this.edits.get(key);
     if (!edit) return;
     edit.timer = undefined;
-    if (!edit.unsent) return this.forgetEditIfDone(key);
-
     const { x, y } = edit.cell;
     const tile = this.getTile(x, y);
-    this.send(
-      tile
-        ? {
-            t: "setTile",
-            x,
-            y,
-            pixels: encodePixels(tile.pixels),
-            walkable: tile.walkable,
-            hitbox: tile.hitbox && encodePixels(tile.hitbox),
-            interaction: tile.interaction,
-            top: encodeTop(tile.top),
-          }
-        : { t: "clearTile", x, y },
-    );
-    edit.unsent = false;
-    edit.unconfirmed++;
+    const local = stateOf(tile);
+    // Only what changed since the last one, unless there is no tile to change.
+    const change = changeBetween(edit.sent, local);
+    if (!change) return this.forgetEditIfDone(key);
+    if ("patch" in change) {
+      this.send({ t: "patchTile", x, y, patch: change.patch });
+    } else if (tile) {
+      this.send({
+        t: "setTile",
+        x,
+        y,
+        pixels: encodePixels(tile.pixels),
+        animation: encodeAnimation(tile.animation),
+        walkable: tile.walkable,
+        hitbox: tile.hitbox && encodePixels(tile.hitbox),
+        interaction: tile.interaction,
+        top: encodeTop(tile.top),
+      });
+    } else {
+      this.send({ t: "clearTile", x, y });
+    }
+    edit.pending.push(change);
+    edit.sent = local;
     edit.timer = window.setTimeout(() => this.sendEdit(key), EDIT_INTERVAL_MS);
   }
 
   private forgetEditIfDone(key: string) {
     const edit = this.edits.get(key);
-    if (edit?.unconfirmed === 0 && !edit.unsent && edit.timer === undefined) {
+    if (!edit || edit.pending.length > 0 || edit.timer !== undefined) return;
+    const { x, y } = edit.cell;
+    if (!changeBetween(edit.sent, stateOf(this.getTile(x, y)))) {
       this.edits.delete(key);
     }
   }
@@ -1093,7 +1214,7 @@ export class GameClient {
     content: NonNullable<TileContent>,
     replaces: number | null,
   ) {
-    const { pixels, walkable, hitbox } = content;
+    const { pixels, animation, walkable, hitbox } = content;
     const top = encodeTop(content.top);
     if (layer === "bottom") {
       this.send({
@@ -1102,6 +1223,7 @@ export class GameClient {
         replaces,
         layer,
         pixels: encodePixels(pixels),
+        animation: encodeAnimation(animation),
         walkable,
         hitbox: hitbox && encodePixels(hitbox),
       });
@@ -1186,8 +1308,12 @@ export class GameClient {
   }
 }
 
-export function decodeTop({ pixels, hideWhenUnder }: TopLayer): TopContent {
-  return { pixels: decodePixels(pixels), hideWhenUnder };
+export function decodeTop(top: TopLayer): TopContent {
+  return {
+    pixels: decodePixels(top.pixels),
+    hideWhenUnder: top.hideWhenUnder,
+    animation: decodeAnimation(top.animation),
+  };
 }
 
 function encodeTop(top: TopContent | null): TopLayer | null {
@@ -1195,14 +1321,16 @@ function encodeTop(top: TopContent | null): TopLayer | null {
     top && {
       pixels: encodePixels(top.pixels),
       hideWhenUnder: top.hideWhenUnder,
+      animation: encodeAnimation(top.animation),
     }
   );
 }
 
 function decodeTile(tile: TileData): TileContent {
-  const { pixels, walkable, hitbox, interaction, top } = tile;
+  const { pixels, animation, walkable, hitbox, interaction, top } = tile;
   return {
     pixels: decodePixels(pixels),
+    animation: decodeAnimation(animation),
     walkable,
     hitbox: hitbox === null ? null : decodePixels(hitbox),
     interaction,

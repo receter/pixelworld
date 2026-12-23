@@ -16,6 +16,16 @@ import {
   type SolidAt,
 } from "../shared/movement.ts";
 import {
+  applyPatch,
+  applyRuns,
+  type Codec,
+  diffTile,
+  type LayerState,
+  pixelRuns,
+  type TileState,
+} from "../shared/patch.ts";
+import {
+  type Animation,
   type Arrival,
   AVATAR_SIZE,
   type ClientMessage,
@@ -27,9 +37,12 @@ import {
   ITEM_KINDS,
   type LibraryContent,
   MAX_COORD,
+  MAX_FPS,
+  MAX_FRAMES,
   MAX_INTERACTION_TEXT,
   MAX_ITEM_NAME,
   MAX_LIBRARY_NAME,
+  MIN_FPS,
   ORIGIN,
   PLAYER_NAME_PATTERN,
   type PlayerState,
@@ -55,7 +68,15 @@ import {
   TILE_SIZES,
 } from "../shared/worlds.ts";
 import { isSameSecret, newSessionToken, verifyPassword } from "./auth.ts";
-import type { Store, StoredLibraryContent, UserRow, WorldRow } from "./db.ts";
+import type {
+  Store,
+  StoredAnimation,
+  StoredLibraryContent,
+  StoredTile,
+  StoredTop,
+  UserRow,
+  WorldRow,
+} from "./db.ts";
 import type { GoogleAuth } from "./google.ts";
 import { addOrigin } from "./seed.ts";
 
@@ -148,6 +169,60 @@ function send(client: Client, message: ServerMessage) {
 const isCoord = (value: unknown): value is number =>
   Number.isInteger(value) && Math.abs(value as number) <= MAX_COORD;
 
+const NODE_CODEC: Codec = {
+  encode: (bytes) =>
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
+      "base64",
+    ),
+  decode: (text) => Buffer.from(text, "base64"),
+};
+
+/** A layer's frames one by one, its pixels first. */
+function layerState(
+  pixels: Uint8Array,
+  animation: StoredAnimation | null,
+): LayerState {
+  const frames = [pixels];
+  const rest = animation?.frames ?? new Uint8Array();
+  for (let i = 0; i + pixels.length <= rest.length; i += pixels.length) {
+    frames.push(rest.subarray(i, i + pixels.length));
+  }
+  return { frames, fps: animation?.fps ?? null };
+}
+
+const storedLayer = ({ frames, fps }: LayerState) => ({
+  pixels: frames[0],
+  animation:
+    fps === null ? null : { fps, frames: Buffer.concat(frames.slice(1)) },
+});
+
+function stateOf(tile: StoredTile): TileState {
+  const { top } = tile;
+  return {
+    bottom: layerState(tile.pixels, tile.animation),
+    top: top && {
+      ...layerState(top.pixels, top.animation),
+      hideWhenUnder: top.hideWhenUnder,
+    },
+    walkable: tile.walkable,
+    hitbox: tile.hitbox,
+    interaction: tile.interaction,
+  };
+}
+
+function storedOf(x: number, y: number, state: TileState): StoredTile {
+  const { top } = state;
+  return {
+    x,
+    y,
+    ...storedLayer(state.bottom),
+    walkable: state.walkable,
+    hitbox: state.hitbox,
+    interaction: state.interaction,
+    top: top && { ...storedLayer(top), hideWhenUnder: top.hideWhenUnder },
+  };
+}
+
 /** Where a player stands in a world, in world pixels. */
 type Spot = { x: number; y: number; dir: Dir };
 
@@ -160,6 +235,7 @@ const WORLD_LIMITS = [
 /** Messages that change a world, for players who may build in it. */
 const BUILDING = new Set<ClientMessage["t"]>([
   "setTile",
+  "patchTile",
   "clearTile",
   "librarySave",
   "libraryDelete",
@@ -254,7 +330,11 @@ export class GameServer {
       return;
     }
     if (BUILDING.has(message.t) && !canBuild(client.access ?? null)) {
-      if (message.t === "setTile" || message.t === "clearTile") {
+      if (
+        message.t === "setTile" ||
+        message.t === "patchTile" ||
+        message.t === "clearTile"
+      ) {
         this.refuseEdit(client, message.x, message.y, "noRights");
       } else {
         send(client, { t: "error", error: "noRights" });
@@ -273,6 +353,8 @@ export class GameServer {
         return client.room.hideTexts((text) => text.by === client.user!.id);
       case "setTile":
         return this.setTile(client, message);
+      case "patchTile":
+        return this.patchTile(client, message);
       case "clearTile":
         return this.clearTile(client, message.x, message.y);
       case "librarySave":
@@ -293,6 +375,8 @@ export class GameServer {
         return this.connectGoogle(client);
       case "setAvatar":
         return this.setAvatar(client, message.pixels);
+      case "patchAvatar":
+        return this.patchAvatar(client, message.runs);
       case "setCharacter":
         return this.setCharacter(client, message.character);
       case "enterWorld":
@@ -442,13 +526,41 @@ export class GameServer {
       send(client, { t: "error", error: "invalidAvatar" });
       return;
     }
+    this.saveAvatar(client, bytes);
+  }
+
+  /** Only the own one, which must be there already. */
+  private patchAvatar(client: Client, runs: unknown) {
+    const { avatar } = client.player!;
+    const before = avatar === null ? null : Buffer.from(avatar, "base64");
+    const after =
+      before &&
+      typeof runs === "string" &&
+      applyRuns(before, Buffer.from(runs, "base64"));
+    if (!after) {
+      send(client, { t: "error", error: "invalidAvatar" });
+      return;
+    }
+    this.saveAvatar(client, Buffer.from(after));
+  }
+
+  /** The others get what changed, or the whole picture if it is new. */
+  private saveAvatar(client: Client, bytes: Buffer) {
     for (let i = 3; i < bytes.length; i += 4) bytes[i] = 255;
     this.store.setAvatar(client.user!.id, bytes);
-    const avatar = bytes.toString("base64");
     const player = client.player!;
-    player.avatar = avatar;
+    const before = player.avatar && Buffer.from(player.avatar, "base64");
+    player.avatar = bytes.toString("base64");
+    const runs = before && pixelRuns(before, bytes);
+    if (before && !runs) return;
     client.room!.broadcast(
-      { t: "playerAvatar", id: player.id, avatar },
+      runs
+        ? {
+            t: "playerAvatarPatched",
+            id: player.id,
+            runs: NODE_CODEC.encode(runs),
+          }
+        : { t: "playerAvatar", id: player.id, avatar: player.avatar },
       client,
     );
   }
@@ -1089,15 +1201,34 @@ export class GameServer {
   }
 
   /** Returns undefined when the value isn't a valid top layer (or null). */
-  private parseTop(
-    room: Room,
-    value: unknown,
-  ): { pixels: Buffer; hideWhenUnder: boolean } | null | undefined {
+  private parseTop(room: Room, value: unknown): StoredTop | null | undefined {
     if (value === null || value === undefined) return null;
     if (typeof value !== "object") return undefined;
-    const { pixels, hideWhenUnder } = value as Partial<TopLayer>;
+    const { pixels, hideWhenUnder, animation } = value as Partial<TopLayer>;
     const bytes = this.decodePixels(room, pixels);
-    return bytes && { pixels: bytes, hideWhenUnder: hideWhenUnder === true };
+    const frames = this.parseAnimation(room, animation);
+    if (!bytes || frames === undefined) return undefined;
+    return {
+      pixels: bytes,
+      hideWhenUnder: hideWhenUnder === true,
+      animation: frames,
+    };
+  }
+
+  /** Undefined when invalid. Every frame is as large as the layer's pixels. */
+  private parseAnimation(
+    room: Room,
+    value: unknown,
+  ): StoredAnimation | null | undefined {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== "object") return undefined;
+    const { fps, frames } = value as Partial<Animation>;
+    const speedOk = Number.isInteger(fps) && fps! >= MIN_FPS && fps! <= MAX_FPS;
+    if (!speedOk || !Array.isArray(frames)) return undefined;
+    if (frames.length > MAX_FRAMES - 1) return undefined;
+    const decoded = frames.map((frame) => this.decodePixels(room, frame));
+    if (decoded.some((frame) => !frame)) return undefined;
+    return { fps: fps!, frames: Buffer.concat(decoded as Buffer[]) };
   }
 
   private setTile(
@@ -1107,6 +1238,7 @@ export class GameServer {
     const room = client.room!;
     const { x, y } = message;
     const pixels = this.decodePixels(room, message.pixels);
+    const animation = this.parseAnimation(room, message.animation);
     const interaction = parseInteraction(message.interaction, room.world.name);
     const top = this.parseTop(room, message.top);
     const drawn = this.parseHitbox(room, message.hitbox);
@@ -1114,6 +1246,7 @@ export class GameServer {
       !isCoord(x) ||
       !isCoord(y) ||
       !pixels ||
+      animation === undefined ||
       interaction === undefined ||
       top === undefined ||
       drawn === undefined
@@ -1121,27 +1254,73 @@ export class GameServer {
       this.refuseEdit(client, x, y, "invalidTile");
       return;
     }
-    // The origin is the spawn point, so it must stay walkable.
-    const walkable = isOrigin(x, y) ? true : message.walkable === true;
-    const hitbox = walkable ? null : drawn;
-    this.store.upsertTile(
-      room.world.id,
-      { x, y, pixels, walkable, hitbox, interaction, top },
-      client.user!.id,
-    );
-    room.broadcast({
-      t: "tile",
-      tile: {
-        x,
-        y,
-        pixels: pixels.toString("base64"),
-        walkable,
-        hitbox: hitbox && hitbox.toString("base64"),
+    const before = this.store.getStoredTile(room.world.id, x, y);
+    const walkable = message.walkable === true;
+    const tile = { x, y, pixels, animation, walkable, hitbox: drawn };
+    this.saveTile(client, before, { ...tile, interaction, top });
+  }
+
+  /** Applies a change to a tile that is there. */
+  private patchTile(
+    client: Client,
+    message: Extract<ClientMessage, { t: "patchTile" }>,
+  ) {
+    const room = client.room!;
+    const { x, y } = message;
+    const size = room.world.tile_size;
+    const before =
+      isCoord(x) && isCoord(y)
+        ? this.store.getStoredTile(room.world.id, x, y)
+        : null;
+    const next =
+      before &&
+      applyPatch(stateOf(before), message.patch, NODE_CODEC, size * size * 4);
+    const interaction =
+      next && parseInteraction(next.interaction, room.world.name);
+    const hitboxFits =
+      !next?.hitbox || next.hitbox.length === hitboxLength(size);
+    if (!before || !next || interaction === undefined || !hitboxFits) {
+      this.refuseEdit(client, x, y, "invalidTile");
+      return;
+    }
+    this.saveTile(
+      client,
+      before,
+      storedOf(x as number, y as number, {
+        ...next,
         interaction,
-        top: top && { ...top, pixels: top.pixels.toString("base64") },
-      },
-      by: client.user!.id,
-    });
+      }),
+    );
+  }
+
+  /**
+   * Stores a tile and tells everyone: a new one whole, a change to one that
+   * was there as what changed, which the sender takes as confirmation.
+   */
+  private saveTile(
+    client: Client,
+    before: StoredTile | null,
+    tile: StoredTile,
+  ) {
+    const room = client.room!;
+    const { x, y } = tile;
+    // The origin is the spawn point, so it must stay walkable.
+    const walkable = isOrigin(x, y) || tile.walkable;
+    const saved = { ...tile, walkable, hitbox: walkable ? null : tile.hitbox };
+    this.store.upsertTile(room.world.id, saved, client.user!.id);
+    const by = client.user!.id;
+    if (!before) {
+      room.broadcast({
+        t: "tile",
+        tile: this.store.getTile(room.world.id, x, y)!,
+        by,
+      });
+      return;
+    }
+    const patch = diffTile(stateOf(before), stateOf(saved), NODE_CODEC);
+    // Nothing changed: only the sender needs the answer.
+    if (patch) room.broadcast({ t: "tilePatched", x, y, patch, by });
+    else send(client, { t: "tilePatched", x, y, patch: {}, by });
   }
 
   /**
@@ -1177,14 +1356,21 @@ export class GameServer {
       return top ? { layer: "top", ...top } : null;
     }
     const pixels = this.decodePixels(room, message.pixels);
+    const animation = this.parseAnimation(room, message.animation);
     const hitbox = this.parseHitbox(room, message.hitbox);
-    if (message.layer !== "bottom" || !pixels || hitbox === undefined) {
+    if (
+      message.layer !== "bottom" ||
+      !pixels ||
+      animation === undefined ||
+      hitbox === undefined
+    ) {
       return null;
     }
     const walkable = message.walkable === true;
     return {
       layer: "bottom",
       pixels,
+      animation,
       walkable,
       hitbox: walkable ? null : hitbox,
     };

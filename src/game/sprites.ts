@@ -1,6 +1,8 @@
 import type { Character } from "../../shared/characters.ts";
 import type { Dir } from "../../shared/protocol.ts";
 import mageRedUrl from "../assets/Mage-Red.png";
+import manBaldUrl from "../assets/Man-Bald.png";
+import witchGreenUrl from "../assets/Witch-Green.png";
 import womanBlondeUrl from "../assets/Woman-Blonde.png";
 
 // Each character sheet is a grid of 32×32 frames. Each row is one facing,
@@ -17,6 +19,8 @@ export const FRAME_SIZE = 32;
 const SHEETS: Record<Character, { url: string; headTop: number }> = {
   "mage-red": { url: mageRedUrl, headTop: 5 },
   "woman-blonde": { url: womanBlondeUrl, headTop: 6 },
+  "man-bald": { url: manBaldUrl, headTop: 7 },
+  "witch-green": { url: witchGreenUrl, headTop: 1 },
 };
 
 export const sheetUrl = (character: Character) => SHEETS[character].url;

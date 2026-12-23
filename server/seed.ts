@@ -63,6 +63,7 @@ export function addOrigin(store: Store, worldId: number, tileSize: number) {
     {
       ...ORIGIN,
       pixels: grassPixels(tileSize),
+      animation: null,
       walkable: true,
       hitbox: null,
       interaction: null,

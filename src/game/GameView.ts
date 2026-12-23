@@ -5,6 +5,7 @@ import {
   DIR_DELTA,
   type Side,
 } from "../../shared/protocol.ts";
+import { canvasAt } from "./animation.ts";
 import { isTyping } from "./dom.ts";
 import {
   type Cell,
@@ -550,8 +551,14 @@ export class GameView {
     const visible = [...client.tiles.values()].filter(
       ({ x, y }) => x >= x0 && x <= x1 && y >= y0 && y <= y1,
     );
-    for (const { x, y, canvas } of visible) {
-      scene.drawImage(canvas, ox + x * ts, oy + y * ts);
+    // Animations follow the clock, not the time since the page loaded.
+    const clock = Date.now();
+    for (const tile of visible) {
+      scene.drawImage(
+        canvasAt(tile, clock),
+        ox + tile.x * ts,
+        oy + tile.y * ts,
+      );
     }
 
     for (const { x, y, itemId } of client.placedItems.values()) {
@@ -579,7 +586,7 @@ export class GameView {
     for (const entry of standing) {
       if ("tile" in entry) {
         const { x, y, top } = entry.tile;
-        scene.drawImage(top!.canvas, ox + x * ts, oy + y * ts);
+        scene.drawImage(canvasAt(top!, clock), ox + x * ts, oy + y * ts);
       } else {
         const { walker, frame, sx, sy } = entry.placed;
         drawCharacter(scene, walker.character, walker.dir, frame, sx, sy);
@@ -587,10 +594,10 @@ export class GameView {
     }
     for (const { x, y, top, footLine } of tops) {
       if (footLine === null)
-        scene.drawImage(top!.canvas, ox + x * ts, oy + y * ts);
+        scene.drawImage(canvasAt(top!, clock), ox + x * ts, oy + y * ts);
     }
     for (const placed of walkers) {
-      this.drawCoveredOutline(placed, hidden, ox, oy, ts);
+      this.drawCoveredOutline(placed, hidden, ox, oy, ts, clock);
     }
 
     if (edit) {
@@ -774,6 +781,7 @@ export class GameView {
     ox: number,
     oy: number,
     ts: number,
+    clock: number,
   ) {
     const { client, mask, scene } = this;
     const left = sx - ox;
@@ -789,7 +797,8 @@ export class GameView {
         if (!tile?.top || hidden.has(tileKey(x, y))) continue;
         // Drawn behind the character, so it doesn't cover it.
         if (tile.footLine !== null && feet >= y * ts + tile.footLine) continue;
-        mask.drawImage(tile.top.canvas, x * ts - left, y * ts - top);
+        const canvas = canvasAt(tile.top, clock);
+        mask.drawImage(canvas, x * ts - left, y * ts - top);
         covered = true;
       }
     }

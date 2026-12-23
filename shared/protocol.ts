@@ -2,6 +2,7 @@
 // Imported by both sides, so keep this file free of runtime dependencies.
 
 import type { Character } from "./characters.ts";
+import type { TilePatch } from "./patch.ts";
 import type { Access, PublicRole, Role } from "./worlds.ts";
 
 export type Side = "up" | "down" | "left" | "right";
@@ -88,6 +89,23 @@ export interface Member {
 export type Arrival = "overworld" | "subworld";
 
 /** A second layer of a tile, drawn above players. It doesn't affect walking. */
+/** How many frames an animated layer can have, its pixels included. */
+export const MAX_FRAMES = 12;
+/** The speeds an animation can have, in frames per second. */
+export const MIN_FPS = 1;
+export const MAX_FPS = 24;
+export const DEFAULT_FPS = 6;
+
+/**
+ * Makes a layer play its frames one after the other, starting with its own
+ * pixels. Everyone sees the same frame, because it follows the clock.
+ */
+export interface Animation {
+  fps: number;
+  /** The frames after the layer's pixels, encoded like them; at most 11. */
+  frames: string[];
+}
+
 export interface TopLayer {
   /** Like the tile's own pixels, but they can be (partly) transparent. */
   pixels: string;
@@ -96,6 +114,8 @@ export interface TopLayer {
    * connected to it that have this set too.
    */
   hideWhenUnder: boolean;
+  /** Null when the top layer doesn't move. */
+  animation: Animation | null;
 }
 
 export interface TileData {
@@ -103,6 +123,8 @@ export interface TileData {
   y: number;
   /** Base64 of tileSize * tileSize RGBA bytes, row by row. */
   pixels: string;
+  /** Of the bottom layer; the hitbox stays the same in all frames. */
+  animation: Animation | null;
   walkable: boolean;
   /**
    * Base64 of a Hitbox. Null when the tile is walkable or blocks as a whole.
@@ -128,7 +150,10 @@ export type Layer = "bottom" | "top";
 
 /** What a library tile holds: one layer, with everything that belongs to it. */
 export type LibraryContent =
-  | ({ layer: "bottom" } & Pick<TileData, "pixels" | "walkable" | "hitbox">)
+  | ({ layer: "bottom" } & Pick<
+      TileData,
+      "pixels" | "animation" | "walkable" | "hitbox"
+    >)
   | ({ layer: "top" } & TopLayer);
 
 export type LibraryItem = LibraryContent & {
@@ -191,6 +216,8 @@ export type ClientMessage =
   | { t: "logout" }
   /** The own profile picture, AVATAR_SIZE² opaque RGBA pixels in base64. */
   | { t: "setAvatar"; pixels: string }
+  /** Changes the profile picture that is there, see pixelRuns. */
+  | { t: "patchAvatar"; runs: string }
   | { t: "setCharacter"; character: Character }
   /** Go to another world, where the player was last or at its origin. */
   | { t: "enterWorld"; world: string }
@@ -216,12 +243,15 @@ export type ClientMessage =
       x: number;
       y: number;
       pixels: string;
+      animation: Animation | null;
       walkable: boolean;
       hitbox: string | null;
       interaction: Interaction | null;
       top: TopLayer | null;
     }
   | { t: "clearTile"; x: number; y: number }
+  /** Changes a tile that is there, see shared/patch.ts. */
+  | { t: "patchTile"; x: number; y: number; patch: TilePatch }
   /**
    * Adds a library tile, or overwrites the one with the id `replaces` if it
    * still exists and has the same name and layer.
@@ -307,6 +337,8 @@ export type ServerMessage =
   /** `by` is the player who made the edit; they receive it too, as confirmation. */
   | { t: "tile"; tile: TileData; by: number }
   | { t: "tileCleared"; x: number; y: number; by: number }
+  /** What changed in a tile that was there; also confirms setTile then. */
+  | { t: "tilePatched"; x: number; y: number; patch: TilePatch; by: number }
   /**
    * Answers a setTile or clearTile that wasn't applied, with what the cell
    * holds instead, to its sender only.
@@ -336,6 +368,8 @@ export type ServerMessage =
   | { t: "inventory"; items: InventoryEntry[] }
   /** Someone in the world changed their profile picture. */
   | { t: "playerAvatar"; id: number; avatar: string }
+  /** What changed in a profile picture, see pixelRuns. */
+  | { t: "playerAvatarPatched"; id: number; runs: string }
   | { t: "playerCharacter"; id: number; character: Character }
   /** What this player may do here, or the world's settings, changed. */
   | { t: "worldInfo"; world: WorldInfo }

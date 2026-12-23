@@ -6,6 +6,7 @@ import type { Character } from "../shared/characters.ts";
 import type { InteractableCell } from "../shared/interaction.ts";
 import { type Hitbox, solidPart } from "../shared/movement.ts";
 import type {
+  Animation,
   Dir,
   Interaction,
   InventoryEntry,
@@ -81,6 +82,10 @@ CREATE TABLE IF NOT EXISTS tiles (
   top_pixels  BLOB,
   top_hide    INTEGER,
   hitbox      BLOB,
+  frames      BLOB,
+  fps         INTEGER,
+  top_frames  BLOB,
+  top_fps     INTEGER,
   PRIMARY KEY (world_id, x, y)
 );
 
@@ -94,7 +99,9 @@ CREATE TABLE IF NOT EXISTS library (
   created_at INTEGER NOT NULL,
   top_hide   INTEGER,
   hitbox     BLOB,
-  layer      TEXT    NOT NULL DEFAULT 'bottom'
+  layer      TEXT    NOT NULL DEFAULT 'bottom',
+  frames     BLOB,
+  fps        INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS library_uses (
@@ -151,7 +158,9 @@ export const DB_FILE =
 const USER_COLUMNS =
   "id, name, password_hash, created_at, google_id, blocked_at, avatar, character";
 const LIBRARY_COLUMNS =
-  "l.id, l.name, l.layer, l.pixels, l.walkable, l.hitbox, l.top_hide, u.name AS created_by_name";
+  "l.id, l.name, l.layer, l.pixels, l.frames, l.fps, l.walkable, l.hitbox, l.top_hide, u.name AS created_by_name";
+const TILE_COLUMNS =
+  "x, y, pixels, frames, fps, walkable, hitbox, interaction, top_pixels, top_hide, top_frames, top_fps";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface UserRow {
@@ -189,15 +198,23 @@ export interface EntryRow {
 const WORLD_COLUMNS = "id, name, tile_size, owner_id, is_public, public_role";
 
 /** A tile's top layer with its pixels as bytes. */
+/** An Animation with its frames after the first one after another, as bytes. */
+export interface StoredAnimation {
+  fps: number;
+  frames: Uint8Array;
+}
+
 export interface StoredTop {
   pixels: Uint8Array;
   hideWhenUnder: boolean;
+  animation: StoredAnimation | null;
 }
 
 export interface StoredTile {
   x: number;
   y: number;
   pixels: Uint8Array;
+  animation: StoredAnimation | null;
   walkable: boolean;
   hitbox: Uint8Array | null;
   interaction: Interaction | null;
@@ -206,16 +223,27 @@ export interface StoredTile {
 
 /** What a library tile holds, with its pixels as bytes. See LibraryContent. */
 export type StoredLibraryContent =
-  | ({ layer: "bottom" } & Pick<StoredTile, "pixels" | "walkable" | "hitbox">)
+  | ({ layer: "bottom" } & Pick<
+      StoredTile,
+      "pixels" | "animation" | "walkable" | "hitbox"
+    >)
   | ({ layer: "top" } & StoredTop);
 
-/** Both are null when there is no top layer. */
+/** Both are null when there is no top layer; top_fps without animation. */
 interface TopColumns {
   top_pixels: Uint8Array | null;
   top_hide: number | null;
+  top_frames: Uint8Array | null;
+  top_fps: number | null;
 }
 
-interface TileRow extends TopColumns {
+/** An animation, null in both without one. See StoredAnimation. */
+interface AnimationColumns {
+  frames: Uint8Array | null;
+  fps: number | null;
+}
+
+interface TileRow extends TopColumns, AnimationColumns {
   x: number;
   y: number;
   pixels: Uint8Array;
@@ -225,7 +253,7 @@ interface TileRow extends TopColumns {
   interaction: string | null;
 }
 
-interface LibraryRow {
+interface LibraryRow extends AnimationColumns {
   id: number;
   name: string;
   layer: Layer;
@@ -276,6 +304,18 @@ export class Store {
       this.addMissingColumn(table, "hitbox", "BLOB");
     }
     this.addMissingColumn("library", "layer", "TEXT NOT NULL DEFAULT 'bottom'");
+    for (const [table, columns] of [
+      ["tiles", ["frames", "fps", "top_frames", "top_fps"]],
+      ["library", ["frames", "fps"]],
+    ] as const) {
+      for (const column of columns) {
+        this.addMissingColumn(
+          table,
+          column,
+          column.endsWith("fps") ? "INTEGER" : "BLOB",
+        );
+      }
+    }
     this.splitLibraryTiles();
     this.addMissingColumn("positions", "pixel_x", "INTEGER");
     this.addMissingColumn("positions", "pixel_y", "INTEGER");
@@ -634,17 +674,43 @@ export class Store {
   listTiles(worldId: number): TileData[] {
     const rows = this.db
       .prepare(
-        `SELECT x, y, pixels, walkable, hitbox, interaction, top_pixels, top_hide
+        `SELECT ${TILE_COLUMNS}
          FROM tiles WHERE world_id = ?`,
       )
       .all(worldId) as unknown as TileRow[];
     return rows.map(tileData);
   }
 
+  /** The tile with its pixels as bytes, as upsertTile takes it. */
+  getStoredTile(worldId: number, x: number, y: number): StoredTile | null {
+    const row = this.db
+      .prepare(
+        `SELECT ${TILE_COLUMNS} FROM tiles WHERE world_id = ? AND x = ? AND y = ?`,
+      )
+      .get(worldId, x, y) as TileRow | undefined;
+    if (!row) return null;
+    const animation = (frames: Uint8Array | null, fps: number | null) =>
+      fps === null ? null : { fps, frames: frames ?? new Uint8Array() };
+    return {
+      x: row.x,
+      y: row.y,
+      pixels: row.pixels,
+      animation: animation(row.frames, row.fps),
+      walkable: row.walkable === 1,
+      hitbox: row.hitbox,
+      interaction: parseInteraction(row.interaction),
+      top: row.top_pixels && {
+        pixels: row.top_pixels,
+        hideWhenUnder: row.top_hide === 1,
+        animation: animation(row.top_frames, row.top_fps),
+      },
+    };
+  }
+
   getTile(worldId: number, x: number, y: number): TileData | null {
     const row = this.db
       .prepare(
-        `SELECT x, y, pixels, walkable, hitbox, interaction, top_pixels, top_hide
+        `SELECT ${TILE_COLUMNS}
          FROM tiles WHERE world_id = ? AND x = ? AND y = ?`,
       )
       .get(worldId, x, y) as TileRow | undefined;
@@ -684,20 +750,25 @@ export class Store {
   }
 
   upsertTile(worldId: number, tile: StoredTile, userId: number | null) {
-    const { x, y, pixels, walkable, hitbox, interaction, top } = tile;
+    const { x, y, pixels, animation, walkable, hitbox, interaction, top } =
+      tile;
     this.db
       .prepare(
         `INSERT INTO tiles
-           (world_id, x, y, pixels, walkable, hitbox, interaction, top_pixels,
-            top_hide, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (world_id, x, y, pixels, frames, fps, walkable, hitbox, interaction,
+            top_pixels, top_hide, top_frames, top_fps, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (world_id, x, y) DO UPDATE SET
            pixels = excluded.pixels,
+           frames = excluded.frames,
+           fps = excluded.fps,
            walkable = excluded.walkable,
            hitbox = excluded.hitbox,
            interaction = excluded.interaction,
            top_pixels = excluded.top_pixels,
            top_hide = excluded.top_hide,
+           top_frames = excluded.top_frames,
+           top_fps = excluded.top_fps,
            updated_by = excluded.updated_by,
            updated_at = excluded.updated_at`,
       )
@@ -706,6 +777,7 @@ export class Store {
         x,
         y,
         pixels,
+        ...animationColumns(animation),
         walkable ? 1 : 0,
         hitbox,
         interaction && JSON.stringify(interaction),
@@ -758,11 +830,12 @@ export class Store {
     userId: number,
     replaces: number | null,
   ): LibraryItem {
-    const { layer, pixels } = content;
+    const { layer, pixels, animation } = content;
     const bottom = content.layer === "bottom" ? content : null;
     const top = content.layer === "top" ? content : null;
     const values = [
       pixels,
+      ...animationColumns(animation),
       bottom?.walkable === false ? 0 : 1,
       bottom?.hitbox ?? null,
       top && (top.hideWhenUnder ? 1 : 0),
@@ -771,8 +844,8 @@ export class Store {
     ];
     const updated = this.db
       .prepare(
-        `UPDATE library SET pixels = ?, walkable = ?, hitbox = ?, top_hide = ?,
-           created_by = ?, created_at = ?
+        `UPDATE library SET pixels = ?, frames = ?, fps = ?, walkable = ?,
+           hitbox = ?, top_hide = ?, created_by = ?, created_at = ?
          WHERE id = ? AND world_id = ? AND name = ? AND layer = ?`,
       )
       .run(...values, replaces, worldId, name, layer);
@@ -781,9 +854,9 @@ export class Store {
       id = this.db
         .prepare(
           `INSERT INTO library
-             (pixels, walkable, hitbox, top_hide, created_by, created_at,
-              world_id, name, layer)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (pixels, frames, fps, walkable, hitbox, top_hide, created_by,
+              created_at, world_id, name, layer)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(...values, worldId, name, layer).lastInsertRowid;
     }
@@ -1009,6 +1082,7 @@ function tileData(row: TileRow): TileData {
     x: row.x,
     y: row.y,
     pixels: toBase64(row.pixels),
+    animation: animationFromColumns(row, row.pixels.length),
     walkable: row.walkable === 1,
     hitbox: row.hitbox && toBase64(row.hitbox),
     interaction: parseInteraction(row.interaction),
@@ -1021,14 +1095,43 @@ function topFromRow(row: TopColumns): TopLayer | null {
   return {
     pixels: toBase64(row.top_pixels),
     hideWhenUnder: row.top_hide === 1,
+    animation: animationFromColumns(
+      { frames: row.top_frames, fps: row.top_fps },
+      row.top_pixels.length,
+    ),
   };
 }
 
-/** The values for top_pixels and top_hide. */
-function topColumns(
-  top: StoredTop | null,
-): [Uint8Array, number] | [null, null] {
-  return top ? [top.pixels, top.hideWhenUnder ? 1 : 0] : [null, null];
+/** The values for top_pixels, top_hide, top_frames and top_fps. */
+function topColumns(top: StoredTop | null) {
+  return top
+    ? ([
+        top.pixels,
+        top.hideWhenUnder ? 1 : 0,
+        ...animationColumns(top.animation),
+      ] as const)
+    : ([null, null, null, null] as const);
+}
+
+/** Splits the frames into ones of `size` bytes, like the layer's pixels. */
+function animationFromColumns(
+  { frames, fps }: AnimationColumns,
+  size: number,
+): Animation | null {
+  if (fps === null) return null;
+  const bytes = frames ?? new Uint8Array();
+  const list: string[] = [];
+  for (let i = 0; i + size <= bytes.length; i += size) {
+    list.push(toBase64(bytes.subarray(i, i + size)));
+  }
+  return { fps, frames: list };
+}
+
+/** The values for frames and fps. */
+function animationColumns(animation: StoredAnimation | null) {
+  return animation
+    ? ([animation.frames, animation.fps] as const)
+    : ([null, null] as const);
 }
 
 function libraryItemFromRow(row: LibraryRow): LibraryItem {
@@ -1036,6 +1139,7 @@ function libraryItemFromRow(row: LibraryRow): LibraryItem {
     id: row.id,
     name: row.name,
     pixels: toBase64(row.pixels),
+    animation: animationFromColumns(row, row.pixels.length),
     createdBy: row.created_by_name,
   };
   if (row.layer === "top") {
