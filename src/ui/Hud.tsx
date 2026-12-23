@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
+import { canBuild } from "../../shared/worlds.ts";
 import { defaultAvatar } from "../game/avatar.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -8,6 +9,7 @@ import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./Hud.module.css";
 import items from "./Items.module.css";
 import ui from "./ui.module.css";
+import { WorldIcon } from "./WorldIcon.tsx";
 
 interface Props {
   client: GameClient;
@@ -44,28 +46,35 @@ export function Hud({ client, ui: state }: Props) {
   const carried = state.inventory.reduce((sum, { count }) => sum + count, 0);
   const help = placing ? PLACING_HELP : edit ? EDIT_HELP : PLAY_HELP;
   const panelOpen =
-    state.menuOpen ||
+    state.menu !== null ||
     (edit && (state.selected || (state.itemView && !placing)));
+  const building = canBuild(state.world?.access ?? null);
   const name = state.savedName ?? "";
   const fallback = useMemo(() => defaultAvatar(name), [name]);
 
   return (
     <>
-      <div className={`${ui.panel} ${styles.status}`}>
-        <div className={styles.name}>
-          <span className={styles.online} aria-hidden />
-          {state.savedName}
-        </div>
-        <div className={styles.meta}>
-          {state.world?.name} · ({state.position.x}, {state.position.y})
-        </div>
-        <div className={styles.meta}>
-          <FormattedMessage
-            id="hud.players"
-            values={{ count: state.playerCount }}
-          />
-        </div>
-      </div>
+      <button
+        className={`${ui.panel} ${styles.world}`}
+        aria-expanded={state.menu === "world"}
+        onClick={() => client.toggleMenu("world")}
+        title={intl.formatMessage({ id: "worldMenu.open" })}
+      >
+        <WorldIcon client={client} tilesVersion={state.tilesVersion} />
+        <span className={styles.worldText}>
+          <strong className={styles.name}>{state.world?.name}</strong>
+          <span className={styles.meta}>
+            ({state.position.x}, {state.position.y})
+          </span>
+          <span className={styles.meta}>
+            <span className={styles.online} aria-hidden />
+            <FormattedMessage
+              id="hud.players"
+              values={{ count: state.players.length + 1 }}
+            />
+          </span>
+        </span>
+      </button>
 
       <div
         className={styles.modes}
@@ -82,6 +91,10 @@ export function Hud({ client, ui: state }: Props) {
         <button
           className={`${ui.button} ${styles.mode}`}
           aria-pressed={edit}
+          disabled={!building}
+          title={
+            building ? undefined : intl.formatMessage({ id: "hud.noBuild" })
+          }
           onClick={() => client.setMode("edit")}
         >
           <FormattedMessage id="hud.edit" />
@@ -94,8 +107,8 @@ export function Hud({ client, ui: state }: Props) {
         </button>
         <button
           className={styles.avatar}
-          aria-expanded={state.menuOpen}
-          onClick={() => client.toggleMenu()}
+          aria-expanded={state.menu === "account"}
+          onClick={() => client.toggleMenu("account")}
           aria-label={intl.formatMessage({ id: "menu.open" })}
           title={intl.formatMessage({ id: "menu.open" })}
         >

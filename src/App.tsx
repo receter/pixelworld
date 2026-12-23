@@ -10,6 +10,7 @@ import { LoginScreen } from "./ui/LoginScreen.tsx";
 import { MainMenu } from "./ui/MainMenu.tsx";
 import { SignupScreen } from "./ui/SignupScreen.tsx";
 import { TileEditor } from "./ui/TileEditor.tsx";
+import { WorldMenu } from "./ui/WorldMenu.tsx";
 
 const worldName = new URLSearchParams(location.search).get("world") ?? "world1";
 
@@ -19,6 +20,10 @@ client.start();
 
 export default function App() {
   const ui = useSyncExternalStore(client.subscribe, client.getSnapshot);
+  const worldNames = [
+    ...(ui.worldMenu?.worlds ?? []),
+    ...(ui.worldMenu?.subworlds ?? []),
+  ].map(({ name }) => name);
   const inWorld =
     ui.world !== null &&
     (ui.status === "online" || ui.status === "reconnecting");
@@ -43,6 +48,7 @@ export default function App() {
           library={ui.library}
           layer={ui.layer}
           newTopHides={ui.newTopHides}
+          worldNames={worldNames}
         />
       )}
       {ui.mode === "play" && ui.inventoryOpen && (
@@ -63,10 +69,11 @@ export default function App() {
           id={ui.itemView.id}
           tileSize={ui.world!.tileSize}
           waiting={ui.itemView.waiting}
-          hidden={ui.mode !== "edit" || ui.menuOpen}
+          hidden={ui.mode !== "edit" || ui.menu !== null}
         />
       )}
-      {ui.menuOpen && <MainMenu client={client} ui={ui} />}
+      {ui.menu === "account" && <MainMenu client={client} ui={ui} />}
+      {ui.menu === "world" && <WorldMenu client={client} ui={ui} />}
     </>
   );
 }

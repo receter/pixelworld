@@ -1,0 +1,50 @@
+.kinds {
+  display: flex;
+  gap: 4px;
+}
+
+.kind {
+  flex: 1;
+}
+
+.text {
+  width: 100%;
+  resize: vertical;
+}
+
+.portal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field,
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cell {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.cell span {
+  flex: 1;
+}
+
+.coord {
+  padding: 4px 6px;
+  width: 8ch;
+  min-height: 28px;
+}
+
+.invalid {
+  margin: 0;
+  color: #ff9b80;
+  font-size: 11px;
+}

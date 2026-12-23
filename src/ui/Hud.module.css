@@ -1,26 +1,44 @@
-.status {
+/* The world: its icon is the origin tile. Opens the world menu. */
+.world {
+  display: flex;
   position: fixed;
   top: 16px;
   left: 16px;
-  padding: 8px 12px;
-  min-width: 170px;
-  pointer-events: none;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  padding: 8px 14px 8px 8px;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.world:hover,
+.world[aria-expanded="true"] {
+  border-color: #5a5874;
+}
+
+.worldText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-weight: 700;
 }
 
 .online {
+  display: inline-block;
+  margin-right: 6px;
   background: var(--green);
   width: 8px;
   height: 8px;
 }
 
 .meta {
+  display: flex;
+  align-items: center;
   color: var(--muted);
   font-size: 12px;
 }

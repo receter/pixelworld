@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import { HITBOX } from "../../shared/movement.ts";
@@ -7,7 +7,6 @@ import {
   isOrigin,
   type Layer,
   type LibraryItem,
-  MAX_INTERACTION_TEXT,
   MAX_LIBRARY_NAME,
 } from "../../shared/protocol.ts";
 import {
@@ -32,6 +31,7 @@ import {
   type Rgba,
   TRANSPARENT,
 } from "../game/pixels.ts";
+import { InteractionOptions } from "./InteractionOptions.tsx";
 import { LayerSelect } from "./LayerSelect.tsx";
 import { PaintCanvas } from "./PaintCanvas.tsx";
 import panel from "./SidePanel.module.css";
@@ -115,6 +115,8 @@ interface Props {
   library: LibraryItem[];
   layer: EditLayer;
   newTopHides: boolean;
+  /** Portal targets to suggest. */
+  worldNames: string[];
 }
 
 export function TileEditor({
@@ -126,6 +128,7 @@ export function TileEditor({
   library,
   layer,
   newTopHides,
+  worldNames,
 }: Props) {
   const origin = isOrigin(cell.x, cell.y);
   // The world is the only copy of the tile; there is no separate draft.
@@ -242,8 +245,6 @@ export function TileEditor({
   const changeInteraction = (next: Interaction | null, undoStep = true) => {
     if (tile) change({ interaction: next }, undoStep);
   };
-  // Typing a text is one undo step, however many keys it takes.
-  const typing = useRef(false);
 
   const changeHideWhenUnder = (next: boolean) => {
     client.setNewTopHides(next);
@@ -473,55 +474,14 @@ export function TileEditor({
           )}
 
           {view === "bottom" && (
-            <section className={panel.section}>
-              <label className={panel.toggle}>
-                <input
-                  type="checkbox"
-                  checked={interaction !== null}
-                  disabled={!tile}
-                  onChange={(e) =>
-                    changeInteraction(
-                      e.target.checked ? { kind: "text", text: "" } : null,
-                    )
-                  }
-                />
-                <span>
-                  <strong>
-                    <FormattedMessage id="editor.showsText" />
-                  </strong>
-                  <small>
-                    <FormattedMessage
-                      id={
-                        !tile
-                          ? "editor.paintFirst"
-                          : walkable
-                            ? "editor.showsTextStanding"
-                            : "editor.showsTextFacing"
-                      }
-                    />
-                  </small>
-                </span>
-              </label>
-              {interaction && (
-                <textarea
-                  className={`${ui.input} ${styles.interactionText}`}
-                  rows={3}
-                  maxLength={MAX_INTERACTION_TEXT}
-                  placeholder={t({ id: "editor.textPlaceholder" })}
-                  aria-label={t({ id: "editor.textLabel" })}
-                  value={interaction.text}
-                  onFocus={() => (typing.current = false)}
-                  onChange={(e) => {
-                    const next: Interaction = {
-                      kind: "text",
-                      text: e.target.value,
-                    };
-                    changeInteraction(next, !typing.current);
-                    typing.current = true;
-                  }}
-                />
-              )}
-            </section>
+            <InteractionOptions
+              painted={!!tile}
+              walkable={walkable}
+              interaction={interaction}
+              world={client.worldName}
+              suggestions={worldNames}
+              onChange={changeInteraction}
+            />
           )}
 
           {item && (

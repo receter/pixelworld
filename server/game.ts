@@ -14,6 +14,7 @@ import {
   type SolidAt,
 } from "../shared/movement.ts";
 import {
+  type Arrival,
   AVATAR_SIZE,
   type ClientMessage,
   type Dir,
@@ -32,11 +33,28 @@ import {
   type PlayerState,
   type ServerMessage,
   type TopLayer,
+  type WorldInfo,
+  type WorldSummary,
   type WorldText,
 } from "../shared/protocol.ts";
+import {
+  type Access,
+  canAssign,
+  canBuild,
+  canManage,
+  isPortalTarget,
+  isSubworld,
+  isWorldName,
+  isWorldPart,
+  overworldOf,
+  ROLES,
+  sameFamily,
+  TILE_SIZES,
+} from "../shared/worlds.ts";
 import { isSameSecret, newSessionToken, verifyPassword } from "./auth.ts";
 import type { Store, StoredLibraryContent, UserRow, WorldRow } from "./db.ts";
 import type { GoogleAuth } from "./google.ts";
+import { addOrigin, FIRST_WORLD } from "./seed.ts";
 
 const AUTH_TIMEOUT_MS = 60_000;
 const MAX_FAILED_LOGINS = 5;
@@ -58,6 +76,8 @@ interface Client {
   googleTicket?: string;
   room?: Room;
   player?: PlayerState;
+  /** What they may do in the world they are in. */
+  access?: Access;
   moveBudget: number;
   moveBudgetAt: number;
   positionSavedAt: number;
@@ -65,6 +85,7 @@ interface Client {
 }
 
 class Room {
+  /** As it was when the room opened: owner and rights can change since. */
   readonly world: WorldRow;
   readonly clients = new Set<Client>();
   /** Texts showing right now, by id. */
@@ -124,13 +145,40 @@ function send(client: Client, message: ServerMessage) {
 const isCoord = (value: unknown): value is number =>
   Number.isInteger(value) && Math.abs(value as number) <= MAX_COORD;
 
-/** Returns undefined when the value isn't a valid interaction (or null). */
-function parseInteraction(value: unknown): Interaction | null | undefined {
+/** Messages that change a world, for players who may build in it. */
+const BUILDING = new Set<ClientMessage["t"]>([
+  "setTile",
+  "clearTile",
+  "librarySave",
+  "libraryDelete",
+  "itemSave",
+  "placeItem",
+  "removeItem",
+]);
+
+/**
+ * Returns undefined when the value isn't a valid interaction (or null) for a
+ * tile in the world `from`.
+ */
+function parseInteraction(
+  value: unknown,
+  from: string,
+): Interaction | null | undefined {
   if (value === null || value === undefined) return null;
   if (typeof value !== "object") return undefined;
-  const { kind, text } = value as Partial<Interaction>;
-  if (kind !== "text" || typeof text !== "string") return undefined;
-  return text.length <= MAX_INTERACTION_TEXT ? { kind, text } : undefined;
+  const { kind, text, world, x, y } = value as Record<string, unknown>;
+  if (kind === "text" && typeof text === "string") {
+    return text.length <= MAX_INTERACTION_TEXT ? { kind, text } : undefined;
+  }
+  if (
+    kind === "portal" &&
+    typeof world === "string" &&
+    isCoord(x) &&
+    isCoord(y)
+  ) {
+    return isPortalTarget(from, world) ? { kind, world, x, y } : undefined;
+  }
+  return undefined;
 }
 
 export class GameServer {
@@ -198,6 +246,10 @@ export class GameServer {
       this.removePlayer(client);
       return;
     }
+    if (BUILDING.has(message.t) && !canBuild(client.access ?? null)) {
+      send(client, { t: "error", error: "noRights" });
+      return;
+    }
 
     switch (message.t) {
       case "move":
@@ -230,6 +282,18 @@ export class GameServer {
         return this.connectGoogle(client);
       case "setAvatar":
         return this.setAvatar(client, message.pixels);
+      case "enterWorld":
+        return this.travel(client, message.world, null);
+      case "worldMenu":
+        return this.sendWorldMenu(client);
+      case "createWorld":
+        return this.createWorld(client, message.name, message.tileSize);
+      case "createSubworld":
+        return this.createSubworld(client, message.name);
+      case "setWorldAccess":
+        return this.setWorldAccess(client, message);
+      case "setMember":
+        return this.setMember(client, message.name, message.role);
       case "logout":
         if (client.token) this.store.deleteSession(client.token);
         client.ws.close(1000, "Logged out");
@@ -367,6 +431,13 @@ export class GameServer {
     }
     for (let i = 3; i < bytes.length; i += 4) bytes[i] = 255;
     this.store.setAvatar(client.user!.id, bytes);
+    const avatar = bytes.toString("base64");
+    const player = client.player!;
+    player.avatar = avatar;
+    client.room!.broadcast(
+      { t: "playerAvatar", id: player.id, avatar },
+      client,
+    );
   }
 
   private resume(
@@ -385,6 +456,10 @@ export class GameServer {
     this.join(client, user, token, message.world);
   }
 
+  /**
+   * Logs a player in, into the world they asked for if they may enter it, or
+   * else into the first world.
+   */
   private join(
     client: Client,
     user: UserRow,
@@ -396,53 +471,79 @@ export class GameServer {
       send(client, { t: "authError", error: "playerBlocked" });
       return;
     }
-    const world =
-      typeof worldName === "string"
-        ? this.store.findWorld(worldName)
-        : undefined;
-    if (!world) {
-      send(client, { t: "authError", error: "unknownWorld" });
+    const asked = isWorldName(worldName)
+      ? this.store.findWorld(worldName)
+      : undefined;
+    const allowed = asked && this.accessFor(user.id, asked) ? asked : undefined;
+    const world = allowed ?? this.store.findWorld(FIRST_WORLD.name);
+    const access = world && this.accessFor(user.id, world);
+    if (!world || !access) {
+      send(client, { t: "authError", error: "noAccess" });
       return;
     }
 
-    let room = this.rooms.get(world.id);
-    if (!room) {
-      room = new Room(world);
-      this.rooms.set(world.id, room);
-    }
-
-    // One connection per player: a new login replaces the old one.
-    for (const other of room.clients) {
-      if (other.user?.id === user.id) {
-        send(other, {
-          t: "kicked",
-          error: "otherWindow",
-        });
+    // One connection per player, in all worlds: a new login replaces the old.
+    for (const room of this.rooms.values()) {
+      for (const other of room.clients) {
+        if (other.user?.id !== user.id) continue;
+        send(other, { t: "kicked", error: "otherWindow" });
         this.leave(other);
         other.ws.close(4002, "Replaced by a newer connection");
       }
     }
 
+    client.user = { id: user.id, name: user.name };
+    client.token = token;
+    this.enter(client, world, access, null, null);
+    if (!allowed) {
+      send(client, { t: "error", error: asked ? "noAccess" : "unknownWorld" });
+    }
+  }
+
+  /**
+   * Puts a player into a world, at a cell or where they were last, and tells
+   * them everything about it and everyone there about them.
+   */
+  private enter(
+    client: Client,
+    world: WorldRow,
+    access: Access,
+    at: { x: number; y: number } | null,
+    arrival: Arrival | null,
+  ) {
+    const user = this.store.findUser(client.user!.id)!;
+    let room = this.rooms.get(world.id);
+    if (!room) {
+      room = new Room(world);
+      this.rooms.set(world.id, room);
+    }
+    const position = at
+      ? {
+          ...cellCenter(at, world.tile_size),
+          dir: client.player?.dir ?? ("down" as const),
+        }
+      : this.startPosition(user.id, world);
     const player: PlayerState = {
       id: user.id,
       name: user.name,
-      ...this.startPosition(user.id, world),
+      avatar: user.avatar && Buffer.from(user.avatar).toString("base64"),
+      ...position,
     };
-
-    client.user = { id: user.id, name: user.name };
-    client.token = token;
     client.room = room;
     client.player = player;
+    client.access = access;
+    client.moveBudget = MOVE_BURST;
 
     send(client, {
       t: "welcome",
-      token,
+      token: client.token!,
       you: player,
       hasGoogle: user.google_id !== null,
       hasPassword: user.password_hash !== "",
       since: user.created_at,
-      avatar: user.avatar && Buffer.from(user.avatar).toString("base64"),
-      world: { name: world.name, tileSize: world.tile_size },
+      avatar: player.avatar,
+      world: this.worldInfo(world, access),
+      arrival,
       tiles: this.store.listTiles(world.id),
       library: this.store.listLibrary(world.id, user.id),
       items: this.store.listItems(world.id),
@@ -454,6 +555,241 @@ export class GameServer {
     room.clients.add(client);
     room.broadcast({ t: "playerJoined", player }, client);
     console.log(`[game] ${user.name} joined ${world.name}`);
+  }
+
+  // Worlds
+
+  /** What a player may do in a world, or null if they may not enter it. */
+  private accessFor(userId: number, world: WorldRow): Access | null {
+    const over = this.overworldRow(world);
+    if (!over) return null;
+    if (over.owner_id === userId) return "owner";
+    const role = this.store.getRole(over.id, userId);
+    if (role === "blocked") return null;
+    if (role) return role;
+    return over.is_public ? over.public_role : null;
+  }
+
+  /**
+   * Owner and rights as they are now: subworlds go by their overworld, and a
+   * room's row is only up to date in what never changes.
+   */
+  private overworldRow(world: WorldRow): WorldRow | undefined {
+    return this.store.findWorld(overworldOf(world.name));
+  }
+
+  private worldInfo(world: WorldRow, access: Access): WorldInfo {
+    const over = this.overworldRow(world) ?? world;
+    return {
+      name: world.name,
+      tileSize: world.tile_size,
+      owner: this.store.userName(over.owner_id),
+      isPublic: over.is_public === 1,
+      publicRole: over.public_role,
+      access,
+    };
+  }
+
+  /** Players in a world right now, and for an overworld in its subworlds. */
+  private online(name: string) {
+    let count = 0;
+    for (const room of this.rooms.values()) {
+      const world = room.world.name;
+      const counts = isSubworld(name)
+        ? world === name
+        : overworldOf(world) === name;
+      if (counts) count += room.clients.size;
+    }
+    return count;
+  }
+
+  private summary(world: WorldRow): WorldSummary {
+    const over = this.overworldRow(world) ?? world;
+    return {
+      name: world.name,
+      owner: this.store.userName(over.owner_id),
+      isPublic: over.is_public === 1,
+      online: this.online(world.name),
+    };
+  }
+
+  private sendWorldMenu(client: Client) {
+    const userId = client.user!.id;
+    const roles = this.store.rolesOf(userId);
+    const worlds = this.store
+      .listOverworlds()
+      .filter((world) => {
+        if (world.owner_id === userId) return true;
+        const role = roles.get(world.id);
+        return role ? role !== "blocked" : world.is_public === 1;
+      })
+      .map((world) => this.summary(world));
+    const over = this.overworldRow(client.room!.world)!;
+    const subworlds = this.store
+      .listSubworlds(over.name)
+      .map((world) => this.summary(world));
+    const members = canManage(client.access ?? null)
+      ? this.store.listMembers(over.id)
+      : null;
+    send(client, { t: "worldMenu", worlds, subworlds, members });
+  }
+
+  /**
+   * Takes a player to another world: through a portal to a cell, from the
+   * menu to where they were last. Unwalkable cells take them to the origin.
+   */
+  private travel(
+    client: Client,
+    name: unknown,
+    at: { x: number; y: number } | null,
+  ) {
+    const world = isWorldName(name) ? this.store.findWorld(name) : undefined;
+    if (!world) {
+      send(client, { t: "error", error: "unknownWorld" });
+      return;
+    }
+    const access = this.accessFor(client.user!.id, world);
+    if (!access) {
+      send(client, { t: "error", error: "noAccess" });
+      return;
+    }
+    const target =
+      at && this.store.solidAt(world.id, at.x, at.y) === false ? at : null;
+    const from = client.room!.world.name;
+    this.leave(client);
+    this.enter(
+      client,
+      world,
+      access,
+      at ? (target ?? ORIGIN) : null,
+      sameFamily(from, world.name) ? "subworld" : "overworld",
+    );
+  }
+
+  private createWorld(client: Client, name: unknown, tileSize: unknown) {
+    const size = TILE_SIZES.find((s) => s === tileSize);
+    if (!isWorldPart(name) || !size) {
+      send(client, { t: "error", error: "invalidWorldName" });
+      return;
+    }
+    if (this.store.findWorld(name)) {
+      send(client, { t: "error", error: "worldTaken" });
+      return;
+    }
+    const id = this.store.createWorld(name, size, client.user!.id);
+    addOrigin(this.store, id, size);
+    console.log(`[game] ${client.user!.name} created ${name}`);
+    this.travel(client, name, null);
+  }
+
+  /** In the overworld the player is in, with its tile size. */
+  private createSubworld(client: Client, part: unknown) {
+    if (!canManage(client.access ?? null)) {
+      send(client, { t: "error", error: "noRights" });
+      return;
+    }
+    const over = this.overworldRow(client.room!.world)!;
+    const name = `${over.name}.${String(part)}`;
+    if (!isWorldPart(part)) {
+      send(client, { t: "error", error: "invalidWorldName" });
+      return;
+    }
+    if (this.store.findWorld(name)) {
+      send(client, { t: "error", error: "worldTaken" });
+      return;
+    }
+    const id = this.store.createWorld(name, over.tile_size, null);
+    addOrigin(this.store, id, over.tile_size);
+    console.log(`[game] ${client.user!.name} created ${name}`);
+    this.travel(client, name, null);
+  }
+
+  private setWorldAccess(
+    client: Client,
+    message: Extract<ClientMessage, { t: "setWorldAccess" }>,
+  ) {
+    if (client.access !== "owner") {
+      send(client, { t: "error", error: "noRights" });
+      return;
+    }
+    const over = this.overworldRow(client.room!.world)!;
+    const publicRole = message.publicRole === "builder" ? "builder" : "player";
+    this.store.setWorldAccess(over.id, message.isPublic === true, publicRole);
+    this.recheck(over.name);
+    this.sendWorldMenu(client);
+  }
+
+  /** Nobody changes the owner, and only the owner admins. */
+  private setMember(client: Client, name: unknown, role: unknown) {
+    const access = client.access ?? null;
+    const target =
+      typeof name === "string"
+        ? this.store.findUserByName(name.trim())
+        : undefined;
+    const next =
+      role === null ? null : (ROLES.find((r) => r === role) ?? undefined);
+    if (!canManage(access) || next === undefined) {
+      send(client, { t: "error", error: "noRights" });
+      return;
+    }
+    if (!target) {
+      send(client, { t: "error", error: "unknownPlayer" });
+      return;
+    }
+    const over = this.overworldRow(client.room!.world)!;
+    const current = this.store.getRole(over.id, target.id) ?? null;
+    const allowed =
+      target.id !== over.owner_id &&
+      canAssign(access, current) &&
+      canAssign(access, next);
+    if (!allowed) {
+      send(client, { t: "error", error: "noRights" });
+      return;
+    }
+    this.store.setRole(over.id, target.id, next, client.user!.id);
+    this.recheck(over.name);
+    this.sendWorldMenu(client);
+  }
+
+  /**
+   * After rights changed: tells everyone in the overworld and its subworlds
+   * what they may do now, and sends away whoever may not stay.
+   */
+  private recheck(over: string) {
+    for (const room of [...this.rooms.values()]) {
+      if (overworldOf(room.world.name) !== over) continue;
+      for (const client of [...room.clients]) {
+        const access = this.accessFor(client.user!.id, room.world);
+        if (!access) {
+          this.sendAway(client);
+          continue;
+        }
+        client.access = access;
+        send(client, {
+          t: "worldInfo",
+          world: this.worldInfo(room.world, access),
+        });
+      }
+    }
+  }
+
+  /** To the first world, or out of the game if they can't be there either. */
+  private sendAway(client: Client) {
+    const home = this.store.findWorld(FIRST_WORLD.name);
+    const from = client.room!.world.name;
+    const access =
+      home && !sameFamily(home.name, from)
+        ? this.accessFor(client.user!.id, home)
+        : null;
+    send(client, { t: "error", error: "noAccess" });
+    if (home && access) {
+      this.leave(client);
+      this.enter(client, home, access, null, "overworld");
+      return;
+    }
+    send(client, { t: "kicked", error: "noAccess" });
+    this.leave(client);
+    client.ws.close(4005, "No access");
   }
 
   private startPosition(userId: number, world: WorldRow) {
@@ -587,6 +923,13 @@ export class GameServer {
     );
     if (!target) return;
     if (target.use === "item") return this.useItem(client, target);
+    if (target.interaction.kind === "portal") {
+      const { world, x, y } = target.interaction;
+      if (isPortalTarget(room.world.name, world)) {
+        this.travel(client, world, { x, y });
+      }
+      return;
+    }
     const text = target.interaction.text.trim() || "...";
     room.showText(target.x, target.y, text, client.user!.id);
   }
@@ -628,7 +971,7 @@ export class GameServer {
     const room = client.room!;
     const { x, y } = message;
     const pixels = this.decodePixels(room, message.pixels);
-    const interaction = parseInteraction(message.interaction);
+    const interaction = parseInteraction(message.interaction, room.world.name);
     const top = this.parseTop(room, message.top);
     const drawn = this.parseHitbox(room, message.hitbox);
     if (

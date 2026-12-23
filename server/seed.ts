@@ -2,44 +2,64 @@ import { ORIGIN } from "../shared/protocol.ts";
 import { hashPassword } from "./auth.ts";
 import type { Store } from "./db.ts";
 
-const FIRST_WORLD = { name: "world1", tileSize: 32 };
+/** Public and open to building, as everything was before there were rights. */
+export const FIRST_WORLD = { name: "world1", tileSize: 32 };
 const FIRST_PLAYER = {
   name: "receter",
   // The default is for development only: it is public, so production sets its own.
   password: process.env.FIRST_PLAYER_PASSWORD || "12345",
 };
 
-/** Creates the first world, its origin tile and the first player, if missing. */
+/**
+ * Creates the first player, the first world and its origin tile, if missing.
+ * The first world belongs to the first player.
+ */
 export function seed(store: Store) {
-  let world = store.findWorld(FIRST_WORLD.name);
-  if (!world) {
-    const id = store.createWorld(FIRST_WORLD.name, FIRST_WORLD.tileSize);
-    world = { id, name: FIRST_WORLD.name, tile_size: FIRST_WORLD.tileSize };
-    console.log(
-      `[seed] created world "${world.name}" (${world.tile_size}px tiles)`,
-    );
-  }
-
-  if (!store.hasTile(world.id, ORIGIN.x, ORIGIN.y)) {
-    store.upsertTile(
-      world.id,
-      {
-        ...ORIGIN,
-        pixels: grassPixels(world.tile_size),
-        walkable: true,
-        hitbox: null,
-        interaction: null,
-        top: null,
-      },
-      null,
-    );
-    console.log(`[seed] created origin tile in "${world.name}"`);
-  }
-
   if (!store.findUserByName(FIRST_PLAYER.name)) {
     store.createUser(FIRST_PLAYER.name, hashPassword(FIRST_PLAYER.password));
     console.log(`[seed] created player "${FIRST_PLAYER.name}"`);
   }
+  const owner = store.findUserByName(FIRST_PLAYER.name)!;
+
+  let world = store.findWorld(FIRST_WORLD.name);
+  if (!world) {
+    const id = store.createWorld(
+      FIRST_WORLD.name,
+      FIRST_WORLD.tileSize,
+      owner.id,
+    );
+    store.setWorldAccess(id, true, "builder");
+    world = store.findWorld(FIRST_WORLD.name)!;
+    console.log(
+      `[seed] created world "${world.name}" (${world.tile_size}px tiles)`,
+    );
+  }
+  // Worlds from before there were owners.
+  if (world.owner_id === null) {
+    store.setWorldOwner(world.id, owner.id);
+    store.setWorldAccess(world.id, true, "builder");
+    console.log(
+      `[seed] "${world.name}" is public and belongs to ${owner.name}`,
+    );
+  }
+  addOrigin(store, world.id, world.tile_size);
+}
+
+/** Every world starts with a grass tile at the origin, where everyone arrives. */
+export function addOrigin(store: Store, worldId: number, tileSize: number) {
+  if (store.hasTile(worldId, ORIGIN.x, ORIGIN.y)) return;
+  store.upsertTile(
+    worldId,
+    {
+      ...ORIGIN,
+      pixels: grassPixels(tileSize),
+      walkable: true,
+      hitbox: null,
+      interaction: null,
+      top: null,
+    },
+    null,
+  );
 }
 
 /** A green tile with a few grass tufts, deterministic so every seed looks the same. */

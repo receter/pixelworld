@@ -54,6 +54,8 @@
   flex: none;
   flex-direction: column;
   gap: 8px;
+  /* Room for the tools and the brush even when the canvas is small. */
+  min-width: 300px;
 }
 
 .hint {

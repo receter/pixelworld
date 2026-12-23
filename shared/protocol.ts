@@ -1,6 +1,8 @@
 // Messages exchanged over the WebSocket between browser and server.
 // Imported by both sides, so keep this file free of runtime dependencies.
 
+import type { Access, PublicRole, Role } from "./worlds.ts";
+
 export type Side = "up" | "down" | "left" | "right";
 
 /** Where a player walks and looks. */
@@ -42,13 +44,43 @@ export const MAX_INTERACTION_TEXT = 160;
 /** A profile picture is this many pixels wide and high; only a circle shows. */
 export const AVATAR_SIZE = 32;
 
-/** What happens when a player interacts with a tile. More kinds can follow. */
-export type Interaction = { kind: "text"; text: string };
+/**
+ * What happens when a player interacts with a tile: a text for everyone, or a
+ * portal that takes them to a cell of another world, see isPortalTarget.
+ */
+export type Interaction =
+  | { kind: "text"; text: string }
+  | { kind: "portal"; world: string; x: number; y: number };
 
 export interface WorldInfo {
   name: string;
   tileSize: number;
+  /** The owner of the overworld, also for its subworlds. */
+  owner: string | null;
+  isPublic: boolean;
+  /** What everyone may do if it is public. */
+  publicRole: PublicRole;
+  /** What this player may do here. */
+  access: Access;
 }
+
+/** A world a player may enter, for the list of worlds. */
+export interface WorldSummary {
+  name: string;
+  owner: string | null;
+  isPublic: boolean;
+  /** Players in it and its subworlds right now. */
+  online: number;
+}
+
+/** Someone given a right in a world, by the owner or an admin. */
+export interface Member {
+  name: string;
+  role: Role;
+}
+
+/** How a player arrives in a world: from another overworld, or from the same. */
+export type Arrival = "overworld" | "subworld";
 
 /** A second layer of a tile, drawn above players. It doesn't affect walking. */
 export interface TopLayer {
@@ -136,6 +168,8 @@ export interface PlayerState {
   x: number;
   y: number;
   dir: Dir;
+  /** The profile picture, see AVATAR_SIZE. Null until they draw one. */
+  avatar: string | null;
 }
 
 export type ClientMessage =
@@ -150,6 +184,18 @@ export type ClientMessage =
   | { t: "logout" }
   /** The own profile picture, AVATAR_SIZE² opaque RGBA pixels in base64. */
   | { t: "setAvatar"; pixels: string }
+  /** Go to another world, where the player was last or at its origin. */
+  | { t: "enterWorld"; world: string }
+  /** Asks for a `worldMenu`. */
+  | { t: "worldMenu" }
+  /** A new overworld, owned by this player and private. They go there. */
+  | { t: "createWorld"; name: string; tileSize: number }
+  /** A subworld of the overworld the player is in: `name` is after the dot. */
+  | { t: "createSubworld"; name: string }
+  /** For the owner. */
+  | { t: "setWorldAccess"; isPublic: boolean; publicRole: PublicRole }
+  /** Gives a player a right in this overworld, or takes it with null. */
+  | { t: "setMember"; name: string; role: Role | null }
   /** Sent several times per second, and whenever the direction changes. */
   | { t: "move"; x: number; y: number; dir: Dir }
   | { t: "face"; dir: Dir }
@@ -210,6 +256,11 @@ export type ErrorCode =
   | "invalidLibraryTile"
   | "invalidItem"
   | "invalidAvatar"
+  | "noAccess"
+  | "noRights"
+  | "invalidWorldName"
+  | "worldTaken"
+  | "unknownPlayer"
   | "cellOccupied";
 
 export type ServerMessage =
@@ -231,6 +282,8 @@ export type ServerMessage =
       /** The profile picture, null until they draw one. */
       avatar: string | null;
       world: WorldInfo;
+      /** Set when they came from another world, for the effect to show. */
+      arrival: Arrival | null;
       tiles: TileData[];
       /** The tiles this player used last come first. */
       library: LibraryItem[];
@@ -260,5 +313,18 @@ export type ServerMessage =
   | { t: "itemRemoved"; x: number; y: number }
   /** The whole inventory, whenever it changes. */
   | { t: "inventory"; items: InventoryEntry[] }
+  /** Someone in the world changed their profile picture. */
+  | { t: "playerAvatar"; id: number; avatar: string }
+  /** What this player may do here, or the world's settings, changed. */
+  | { t: "worldInfo"; world: WorldInfo }
+  | {
+      t: "worldMenu";
+      /** The overworlds this player may enter. */
+      worlds: WorldSummary[];
+      /** The subworlds of the overworld they are in. */
+      subworlds: WorldSummary[];
+      /** Who has which right here; only for the owner and admins. */
+      members: Member[] | null;
+    }
   | { t: "error"; error: ErrorCode }
   | { t: "kicked"; error: ErrorCode };

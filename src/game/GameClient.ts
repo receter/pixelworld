@@ -4,6 +4,7 @@ import {
 } from "../../shared/interaction.ts";
 import { cellAt, type Hitbox, solidPart } from "../../shared/movement.ts";
 import {
+  type Arrival,
   type ClientMessage,
   type Dir,
   type ErrorCode,
@@ -21,6 +22,7 @@ import {
   type WorldInfo,
   type WorldText,
 } from "../../shared/protocol.ts";
+import { canBuild, type PublicRole, type Role } from "../../shared/worlds.ts";
 import { footLine, hitboxToPixels } from "./hitbox.ts";
 import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
@@ -72,6 +74,13 @@ export interface Walker {
 export type Status = "loggedOut" | "connecting" | "online" | "reconnecting";
 export type Mode = "play" | "edit";
 export type Cell = { x: number; y: number };
+export type Menu = "account" | "world";
+export interface OnlinePlayer {
+  id: number;
+  name: string;
+  avatar: Pixels | null;
+}
+export type WorldMenu = Omit<Extract<ServerMessage, { t: "worldMenu" }>, "t">;
 /** What the tile editor paints: a layer, or the hitbox of the bottom layer. */
 export type EditLayer = Layer | "hitbox";
 
@@ -109,8 +118,12 @@ export interface UiState {
   since: number | null;
   /** The own profile picture, null until it is drawn. */
   avatar: Pixels | null;
-  /** The main menu, opened with the profile picture. */
-  menuOpen: boolean;
+  /** The account menu or the world menu, which take the place of the panels. */
+  menu: Menu | null;
+  /** Everyone else in this world. */
+  players: OnlinePlayer[];
+  /** What the world menu shows, as the server last sent it. */
+  worldMenu: WorldMenu | null;
   world: WorldInfo | null;
   mode: Mode;
   selected: Cell | null;
@@ -129,7 +142,6 @@ export interface UiState {
   /** What the player carries. */
   inventory: InventoryEntry[];
   inventoryOpen: boolean;
-  playerCount: number;
   /** Counts changes of tiles and placed items. */
   tilesVersion: number;
   /** Counts how often another player changed the selected cell. */
@@ -161,7 +173,12 @@ function readSession(): { token: string; name: string } | null {
  * through subscribe/getSnapshot; the canvas reads tiles and walkers directly.
  */
 export class GameClient {
-  readonly worldName: string;
+  /** The world the player is in, or wants to log in to. */
+  worldName: string;
+  /** Called when the player goes to another world, before it is shown. */
+  onArrival: ((arrival: Arrival) => void) | null = null;
+  /** Profile pictures of the other players, by id. */
+  private readonly avatars = new Map<number, Pixels | null>();
   readonly tiles = new Map<string, Tile>();
   /** By cell, like the tiles. */
   readonly placedItems = new Map<string, PlacedItem>();
@@ -208,7 +225,7 @@ export class GameClient {
       hasPassword: false,
       since: null,
       avatar: null,
-      menuOpen: false,
+      menu: null,
       world: null,
       mode: "play",
       selected: null,
@@ -221,7 +238,8 @@ export class GameClient {
       itemView: null,
       inventory: [],
       inventoryOpen: false,
-      playerCount: 0,
+      players: [],
+      worldMenu: null,
       tilesVersion: 0,
       selectedChanges: 0,
       toast: null,
@@ -312,18 +330,19 @@ export class GameClient {
       authError: null,
       savedName: null,
       avatar: null,
-      menuOpen: false,
+      menu: null,
     });
   }
 
   // Main menu and profile picture
 
-  toggleMenu() {
-    if (this.ui.menuOpen) return this.closeMenu();
+  toggleMenu(menu: Menu) {
+    if (this.ui.menu === menu) return this.closeMenu();
     const { itemView } = this.ui;
+    if (menu === "world") this.send({ t: "worldMenu" });
     // It takes the place of the other panels.
     this.setUi({
-      menuOpen: true,
+      menu,
       selected: null,
       inventoryOpen: false,
       // A drawing that isn't saved yet is still there afterwards.
@@ -332,7 +351,55 @@ export class GameClient {
   }
 
   closeMenu() {
-    this.setUi({ menuOpen: false });
+    this.setUi({ menu: null });
+  }
+
+  // Worlds
+
+  /** Where the player was last, or the origin. */
+  enterWorld(name: string) {
+    this.flushEdits();
+    this.send({ t: "enterWorld", world: name });
+  }
+
+  /** The player goes there once it is made. */
+  createWorld(name: string, tileSize: number) {
+    this.flushEdits();
+    this.send({ t: "createWorld", name, tileSize });
+  }
+
+  /** `name` is the part after the dot. */
+  createSubworld(name: string) {
+    this.flushEdits();
+    this.send({ t: "createSubworld", name });
+  }
+
+  setWorldAccess(isPublic: boolean, publicRole: PublicRole) {
+    this.send({ t: "setWorldAccess", isPublic, publicRole });
+  }
+
+  setMember(name: string, role: Role | null) {
+    this.send({ t: "setMember", name, role });
+  }
+
+  /** Sends what is still waiting, before going to another world. */
+  private flushEdits() {
+    for (const [key, edit] of this.edits) {
+      if (!edit.unsent) continue;
+      window.clearTimeout(edit.timer);
+      this.sendEdit(key);
+    }
+  }
+
+  private updatePlayers() {
+    const players = [...this.others.values()]
+      .map(({ id, name }) => ({
+        id,
+        name,
+        avatar: this.avatars.get(id) ?? null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    this.setUi({ players });
   }
 
   /** Shows the change right away and sends it a moment later. */
@@ -388,6 +455,15 @@ export class GameClient {
         });
       }
     };
+  }
+
+  /** Also in the address, so reloading the page stays in this world. */
+  private setWorldName(name: string) {
+    this.worldName = name;
+    const url = new URL(location.href);
+    if (url.searchParams.get("world") === name) return;
+    url.searchParams.set("world", name);
+    history.replaceState(null, "", url);
   }
 
   private scheduleReconnect() {
@@ -477,14 +553,31 @@ export class GameClient {
           null,
           message.by,
         );
-      case "playerJoined":
-        this.others.set(message.player.id, walkerFrom(message.player));
-        this.setUi({ playerCount: this.others.size + 1 });
-        return;
+      case "playerJoined": {
+        const { player } = message;
+        this.others.set(player.id, walkerFrom(player));
+        this.avatars.set(player.id, decodeAvatar(player.avatar));
+        return this.updatePlayers();
+      }
       case "playerLeft":
         this.others.delete(message.id);
-        this.setUi({ playerCount: this.others.size + 1 });
+        this.avatars.delete(message.id);
+        return this.updatePlayers();
+      case "playerAvatar":
+        this.avatars.set(message.id, decodePixels(message.avatar));
+        return this.updatePlayers();
+      case "worldInfo": {
+        // Without the right to build, edit mode closes.
+        if (!canBuild(message.world.access)) this.setMode("play");
+        this.setUi({ world: message.world });
+        if (this.ui.menu === "world") this.send({ t: "worldMenu" });
         return;
+      }
+      case "worldMenu": {
+        const { worlds, subworlds, members } = message;
+        this.setUi({ worldMenu: { worlds, subworlds, members } });
+        return;
+      }
       case "playerMoved":
         return this.onPlayerMoved(message);
       case "position":
@@ -557,6 +650,9 @@ export class GameClient {
     this.edits.clear();
 
     this.reconnectAttempt = 0;
+    // Before anything of the new world is there, so the old one can go away.
+    if (message.arrival) this.onArrival?.(message.arrival);
+    this.setWorldName(message.world.name);
     this.tileSize = message.world.tileSize;
     this.tiles.clear();
     for (const tile of message.tiles) this.putTile(tile, decodeTile(tile));
@@ -570,8 +666,10 @@ export class GameClient {
     this.texts.clear();
     for (const text of message.texts) this.texts.set(text.id, text);
     this.others.clear();
+    this.avatars.clear();
     for (const player of message.players) {
       this.others.set(player.id, walkerFrom(player));
+      this.avatars.set(player.id, decodeAvatar(player.avatar));
     }
     this.me = walkerFrom(message.you);
     const { x, y, dir } = message.you;
@@ -596,9 +694,15 @@ export class GameClient {
       items: message.items,
       inventory: message.inventory,
       position: cellAt(message.you, this.tileSize),
-      playerCount: this.others.size + 1,
       tilesVersion: this.ui.tilesVersion + 1,
     });
+    this.updatePlayers();
+    if (!canBuild(message.world.access)) this.setMode("play");
+    if (message.arrival) {
+      // What was open belongs to the world that was left.
+      this.setUi({ selected: null, hovered: null, itemView: null });
+      if (this.ui.menu === "world") this.send({ t: "worldMenu" });
+    }
     for (const { cell, content } of missed) this.editTile(cell, content);
     if (this.avatarUnsent) this.sendAvatar();
     if (this.connectGoogleOnWelcome) {
@@ -776,7 +880,7 @@ export class GameClient {
   }
 
   toggleInventory() {
-    this.setUi({ inventoryOpen: !this.ui.inventoryOpen, menuOpen: false });
+    this.setUi({ inventoryOpen: !this.ui.inventoryOpen, menu: null });
   }
 
   closeInventory() {
@@ -798,8 +902,9 @@ export class GameClient {
   // Edit mode
 
   setMode(mode: Mode) {
-    const { itemView } = this.ui;
+    const { itemView, world } = this.ui;
     if (mode === this.ui.mode) return;
+    if (mode === "edit" && !canBuild(world?.access ?? null)) return;
     this.setUi({
       mode,
       selected: null,
@@ -830,12 +935,14 @@ export class GameClient {
   private select(cell: Cell) {
     const current = this.ui.selected;
     if (current?.x === cell.x && current?.y === cell.y) return;
+    // For the portal targets the editor suggests.
+    if (!this.ui.worldMenu) this.send({ t: "worldMenu" });
     // Only sorted when an editor opens, so tiles don't move while choosing one.
     this.setUi({
       selected: cell,
       library: this.sortedLibrary(),
       itemView: null,
-      menuOpen: false,
+      menu: null,
     });
   }
 
@@ -960,7 +1067,7 @@ export class GameClient {
     this.setUi({
       itemView: { view: "library", selected },
       selected: null,
-      menuOpen: false,
+      menu: null,
     });
   }
 
@@ -1028,6 +1135,9 @@ function decodeTile(tile: TileData): TileContent {
     top: top && decodeTop(top),
   };
 }
+
+const decodeAvatar = (avatar: string | null) =>
+  avatar ? decodePixels(avatar) : null;
 
 function walkerFrom(player: PlayerState): Walker {
   return {

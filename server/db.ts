@@ -12,10 +12,12 @@ import type {
   ItemKind,
   Layer,
   LibraryItem,
+  Member,
   PlacedItem,
   TileData,
   TopLayer,
 } from "../shared/protocol.ts";
+import type { PublicRole, Role } from "../shared/worlds.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -34,9 +36,23 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE TABLE IF NOT EXISTS worlds (
-  id        INTEGER PRIMARY KEY,
-  name      TEXT    NOT NULL UNIQUE,
-  tile_size INTEGER NOT NULL
+  id          INTEGER PRIMARY KEY,
+  name        TEXT    NOT NULL UNIQUE,
+  tile_size   INTEGER NOT NULL,
+  owner_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  is_public   INTEGER NOT NULL DEFAULT 0,
+  public_role TEXT    NOT NULL DEFAULT 'player',
+  created_at  INTEGER
+);
+
+-- Rights in an overworld, which count for its subworlds too.
+CREATE TABLE IF NOT EXISTS world_members (
+  world_id INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role     TEXT    NOT NULL,
+  added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (world_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS tiles (
@@ -141,7 +157,13 @@ export interface WorldRow {
   id: number;
   name: string;
   tile_size: number;
+  /** Only overworlds have one; subworlds go by theirs. */
+  owner_id: number | null;
+  is_public: number;
+  public_role: PublicRole;
 }
+
+const WORLD_COLUMNS = "id, name, tile_size, owner_id, is_public, public_role";
 
 /** A tile's top layer with its pixels as bytes. */
 export interface StoredTop {
@@ -237,6 +259,18 @@ export class Store {
     this.addMissingColumn("users", "google_id", "TEXT");
     this.addMissingColumn("users", "blocked_at", "INTEGER");
     this.addMissingColumn("users", "avatar", "BLOB");
+    this.addMissingColumn(
+      "worlds",
+      "owner_id",
+      "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+    );
+    this.addMissingColumn("worlds", "is_public", "INTEGER NOT NULL DEFAULT 0");
+    this.addMissingColumn(
+      "worlds",
+      "public_role",
+      "TEXT NOT NULL DEFAULT 'player'",
+    );
+    this.addMissingColumn("worlds", "created_at", "INTEGER");
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS users_google_id ON users (google_id)",
     );
@@ -282,6 +316,12 @@ export class Store {
     return this.db
       .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE name = ?`)
       .get(name) as UserRow | undefined;
+  }
+
+  findUser(userId: number): UserRow | undefined {
+    return this.db
+      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`)
+      .get(userId) as UserRow | undefined;
   }
 
   findUserByGoogleId(googleId: string): UserRow | undefined {
@@ -381,15 +421,100 @@ export class Store {
 
   findWorld(name: string): WorldRow | undefined {
     return this.db
-      .prepare("SELECT id, name, tile_size FROM worlds WHERE name = ?")
+      .prepare(`SELECT ${WORLD_COLUMNS} FROM worlds WHERE name = ?`)
       .get(name) as WorldRow | undefined;
   }
 
-  createWorld(name: string, tileSize: number): number {
+  /** Subworlds have no owner of their own. */
+  createWorld(name: string, tileSize: number, ownerId: number | null): number {
     const result = this.db
-      .prepare("INSERT INTO worlds (name, tile_size) VALUES (?, ?)")
-      .run(name, tileSize);
+      .prepare(
+        "INSERT INTO worlds (name, tile_size, owner_id, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(name, tileSize, ownerId, Date.now());
     return Number(result.lastInsertRowid);
+  }
+
+  setWorldAccess(worldId: number, isPublic: boolean, publicRole: PublicRole) {
+    this.db
+      .prepare("UPDATE worlds SET is_public = ?, public_role = ? WHERE id = ?")
+      .run(isPublic ? 1 : 0, publicRole, worldId);
+  }
+
+  setWorldOwner(worldId: number, ownerId: number) {
+    this.db
+      .prepare("UPDATE worlds SET owner_id = ? WHERE id = ?")
+      .run(ownerId, worldId);
+  }
+
+  userName(userId: number | null): string | null {
+    if (userId === null) return null;
+    const row = this.db
+      .prepare("SELECT name FROM users WHERE id = ?")
+      .get(userId) as { name: string } | undefined;
+    return row?.name ?? null;
+  }
+
+  /** All overworlds, for finding the ones a player may enter. */
+  listOverworlds(): WorldRow[] {
+    return this.db
+      .prepare(
+        `SELECT ${WORLD_COLUMNS} FROM worlds WHERE name NOT LIKE '%.%' ORDER BY name`,
+      )
+      .all() as unknown as WorldRow[];
+  }
+
+  listSubworlds(overworld: string): WorldRow[] {
+    return this.db
+      .prepare(
+        `SELECT ${WORLD_COLUMNS} FROM worlds WHERE name LIKE ? || '.%' ORDER BY name`,
+      )
+      .all(overworld) as unknown as WorldRow[];
+  }
+
+  // Rights in worlds
+
+  getRole(worldId: number, userId: number): Role | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT role FROM world_members WHERE world_id = ? AND user_id = ?",
+      )
+      .get(worldId, userId) as { role: Role } | undefined;
+    return row?.role;
+  }
+
+  /** The overworlds where this player has a right, with it. */
+  rolesOf(userId: number): Map<number, Role> {
+    const rows = this.db
+      .prepare("SELECT world_id, role FROM world_members WHERE user_id = ?")
+      .all(userId) as unknown as { world_id: number; role: Role }[];
+    return new Map(rows.map(({ world_id, role }) => [world_id, role]));
+  }
+
+  listMembers(worldId: number): Member[] {
+    return this.db
+      .prepare(
+        `SELECT u.name, m.role FROM world_members m JOIN users u ON u.id = m.user_id
+         WHERE m.world_id = ? ORDER BY u.name COLLATE NOCASE`,
+      )
+      .all(worldId) as unknown as Member[];
+  }
+
+  /** Null takes the right away. */
+  setRole(worldId: number, userId: number, role: Role | null, by: number) {
+    if (role === null) {
+      this.db
+        .prepare("DELETE FROM world_members WHERE world_id = ? AND user_id = ?")
+        .run(worldId, userId);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO world_members (world_id, user_id, role, added_by, added_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (world_id, user_id) DO UPDATE SET role = excluded.role`,
+      )
+      .run(worldId, userId, role, by, Date.now());
   }
 
   // Tiles

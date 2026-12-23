@@ -158,6 +158,18 @@ them, and the one you face comes first. The text it shows is visible to everyone
 for a few seconds, or until the player who triggered it presses `Esc`. Mouse
 wheel or `+`/`-` zooms, `T` switches to edit mode.
 
+**Worlds:** the box at the top left is the world you are in; its icon is the world's
+origin tile. It opens the world menu: who is online, the world's subworlds, the other
+worlds you can enter, and a new world of your own. A world is private until its owner
+makes it public, and "Everyone can" decides whether everyone may only play or also
+build. Under Access the owner and admins give players rights, admin, builder, player or
+blocked, which count in all subworlds too; only the owner makes admins. `world1` is
+public, everyone can build there, and it belongs to the first player. A subworld, such
+as `castle.dungeon` in `castle`, is created from its overworld's menu. A tile can be a
+portal (in the tile editor, "When used"): with `F` it takes players to a cell of another
+world or of a subworld of the same one. Travelling between overworlds pixelates the
+screen, within one an iris closes and opens.
+
 **Menu:** your round profile picture at the top right opens the main menu. There you
 draw the picture, with the same tools as a bottom layer (only the circle shows), see how
 you sign in, connect Google and log out.

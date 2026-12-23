@@ -1,0 +1,6 @@
+.icon {
+  display: block;
+  flex: none;
+  outline: 2px solid #000;
+  image-rendering: pixelated;
+}

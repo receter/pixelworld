@@ -1,5 +1,10 @@
 import { cellAt } from "../../shared/movement.ts";
-import { type Dir, DIR_DELTA, type Side } from "../../shared/protocol.ts";
+import {
+  type Arrival,
+  type Dir,
+  DIR_DELTA,
+  type Side,
+} from "../../shared/protocol.ts";
 import { isTyping } from "./dom.ts";
 import {
   type Cell,
@@ -37,6 +42,14 @@ const PAN_SPEED = 700; // CSS px per second, edit mode arrow keys
 const DRAG_THRESHOLD = 4;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 12;
+/** How long the old world takes to go away and the new one to come, in ms. */
+const TRAVEL: Record<Arrival, { duration: number; black: number }> = {
+  overworld: { duration: 700, black: 200 },
+  subworld: { duration: 450, black: 120 },
+};
+/** The largest blocks when the world pixelates, in world pixels. */
+const MAX_BLOCK = 24;
+
 /** Screen pixels per tile pixel by default; 3 shows about a dozen 32px tiles across a laptop screen. */
 const DEFAULT_ZOOM = 3;
 const ZOOM_KEY = "pixelworld.zoom";
@@ -99,6 +112,18 @@ export class GameView {
     duration: number;
   } | null = null;
   private lastMode = "play";
+  /**
+   * Going to another world: the last picture of the old one and where the
+   * player was in it, then the new one comes in the same way.
+   */
+  private travel: {
+    arrival: Arrival;
+    start: number;
+    from: HTMLCanvasElement;
+    center: [number, number];
+  } | null = null;
+  /** A canvas for the effects of travelling. */
+  private readonly effect = document.createElement("canvas");
   private lastSelected: Cell | null = null;
 
   // Input
@@ -132,6 +157,7 @@ export class GameView {
     this.mask = mask.getContext("2d")!;
     this.client = client;
     this.walking = new Walking(client);
+    client.onArrival = (arrival) => this.startTravel(arrival);
 
     this.resize();
     // Stored in CSS pixels so it survives moving to a screen with another pixel ratio.
@@ -170,6 +196,7 @@ export class GameView {
   destroy() {
     cancelAnimationFrame(this.frame);
     for (const off of this.cleanup) off();
+    this.client.onArrival = null;
   }
 
   private listen(
@@ -394,6 +421,14 @@ export class GameView {
 
     if (!me) return;
     this.countSteps(now);
+    if (this.travel) {
+      // Arriving: the camera is where the player is, nobody walks yet.
+      this.walking.stop(now);
+      this.tap = null;
+      this.glide = null;
+      this.snapCameraToPlayer();
+      return;
+    }
 
     if (ui.mode === "edit") {
       this.walking.stop(now);
@@ -595,8 +630,115 @@ export class GameView {
       this.drawCellOutline(ui.selected, ox, oy, ts, color);
     }
 
+    if (this.travel) this.drawTravel(now, ox, oy);
+
     screen.imageSmoothingEnabled = false;
     screen.drawImage(scene.canvas, 0, 0, width * zoom, height * zoom);
+  }
+
+  // Travelling
+
+  private startTravel(arrival: Arrival) {
+    const from = document.createElement("canvas");
+    from.width = this.scene.canvas.width;
+    from.height = this.scene.canvas.height;
+    from.getContext("2d")!.drawImage(this.scene.canvas, 0, 0);
+    this.travel = {
+      arrival,
+      start: performance.now(),
+      from,
+      center: this.playerInScene(...this.origin()),
+    };
+  }
+
+  /** Where the middle of the own character is in the scene. */
+  private playerInScene(ox: number, oy: number): [number, number] {
+    const [x, y] = this.playerCenter();
+    return [ox + Math.round(x), oy + Math.round(y)];
+  }
+
+  /**
+   * The old world goes away, a moment of black, then the new one comes:
+   * between overworlds it pixelates into the dark, within one an iris closes
+   * around the player and opens again where they arrive.
+   */
+  private drawTravel(now: number, ox: number, oy: number) {
+    const travel = this.travel!;
+    const { scene } = this;
+    const { width, height } = scene.canvas;
+    const { duration, black } = TRAVEL[travel.arrival];
+    const t = now - travel.start;
+    if (t >= duration * 2 + black) {
+      this.travel = null;
+      return;
+    }
+    // 0 is the world as it is, 1 all black.
+    let amount: number;
+    let center: [number, number];
+    if (t < duration) {
+      scene.drawImage(travel.from, 0, 0);
+      amount = t / duration;
+      center = travel.center;
+    } else if (t < duration + black) {
+      amount = 1;
+      center = travel.center;
+    } else {
+      amount = 1 - (t - duration - black) / duration;
+      center = this.playerInScene(ox, oy);
+    }
+    if (travel.arrival === "overworld") this.pixelate(amount, width, height);
+    else this.iris(amount, center, width, height);
+  }
+
+  /** Larger and larger blocks of the scene, darker and darker. */
+  private pixelate(amount: number, width: number, height: number) {
+    const { scene, effect } = this;
+    const block = 1 + Math.round(amount * amount * MAX_BLOCK);
+    if (block > 1) {
+      effect.width = Math.ceil(width / block);
+      effect.height = Math.ceil(height / block);
+      const small = effect.getContext("2d")!;
+      small.imageSmoothingEnabled = true;
+      small.drawImage(scene.canvas, 0, 0, effect.width, effect.height);
+      scene.imageSmoothingEnabled = false;
+      scene.drawImage(
+        effect,
+        0,
+        0,
+        effect.width * block,
+        effect.height * block,
+      );
+    }
+    // In steps, like an old screen.
+    scene.fillStyle = `rgba(0,0,0,${Math.round(amount * 8) / 8})`;
+    scene.fillRect(0, 0, width, height);
+  }
+
+  /** Black outside a circle around the player, row by row in whole pixels. */
+  private iris(
+    amount: number,
+    [cx, cy]: [number, number],
+    width: number,
+    height: number,
+  ) {
+    const { scene } = this;
+    const reach = Math.hypot(
+      Math.max(cx, width - cx),
+      Math.max(cy, height - cy),
+    );
+    // Two pixels at a time, so it moves in visible steps.
+    const radius = Math.round(((1 - amount) * reach) / 2) * 2;
+    scene.fillStyle = "#000";
+    for (let y = 0; y < height; y++) {
+      const dy = y + 0.5 - cy;
+      if (Math.abs(dy) >= radius) {
+        scene.fillRect(0, y, width, 1);
+        continue;
+      }
+      const half = Math.round(Math.sqrt(radius * radius - dy * dy));
+      scene.fillRect(0, y, Math.max(0, cx - half), 1);
+      scene.fillRect(cx + half, y, Math.max(0, width - cx - half), 1);
+    }
   }
 
   /**
@@ -663,7 +805,10 @@ export class GameView {
     const sy = oy + tile.y * ts;
     if (tile.hitboxCanvas) this.scene.drawImage(tile.hitboxCanvas, sx, sy);
     else if (!tile.walkable) this.drawBlocked(sx, sy, ts);
-    if (tile.interaction) drawLabel(this.scene, "!", sx + ts - 3, sy + 8);
+    if (tile.interaction) {
+      const mark = tile.interaction.kind === "portal" ? "O" : "!";
+      drawLabel(this.scene, mark, sx + ts - 3, sy + 8);
+    }
   }
 
   /** Tints a tile you can't walk on and puts a small "×" in its corner. */
