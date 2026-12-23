@@ -100,6 +100,11 @@
   font-size: 12px;
 }
 
+.portalsOnly {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .create {
   display: flex;
   gap: 6px;

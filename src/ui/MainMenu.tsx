@@ -7,6 +7,7 @@ import type { GameClient, UiState } from "../game/GameClient.ts";
 import { colorAt, type Pixels, type Point } from "../game/paint.ts";
 import { pixelsToCanvas, TRANSPARENT } from "../game/pixels.ts";
 import { Avatar } from "./Avatar.tsx";
+import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./MainMenu.module.css";
 import { PaintCanvas } from "./PaintCanvas.tsx";
 import panel from "./SidePanel.module.css";
@@ -101,6 +102,8 @@ export function MainMenu({
               </dd>
             </dl>
           </section>
+
+          <FooterLinks className={styles.links} />
         </>
       )}
 

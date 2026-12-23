@@ -49,7 +49,12 @@ export const AVATAR_SIZE = 32;
  * portal that takes them to the origin of another world, see isPortalTarget.
  */
 export type Interaction =
-  { kind: "text"; text: string } | { kind: "portal"; world: string };
+  | { kind: "text"; text: string }
+  /**
+   * To the origin of `world`, or with null back to where the player came
+   * into this subworld from.
+   */
+  | { kind: "portal"; world: string | null };
 
 export interface WorldInfo {
   name: string;
@@ -259,6 +264,8 @@ export type ErrorCode =
   | "noRights"
   | "invalidWorldName"
   | "worldTaken"
+  | "tooManyWorlds"
+  | "portalOnly"
   | "unknownPlayer"
   | "cellOccupied";
 
@@ -296,6 +303,17 @@ export type ServerMessage =
   /** `by` is the player who made the edit; they receive it too, as confirmation. */
   | { t: "tile"; tile: TileData; by: number }
   | { t: "tileCleared"; x: number; y: number; by: number }
+  /**
+   * Answers a setTile or clearTile that wasn't applied, with what the cell
+   * holds instead, to its sender only.
+   */
+  | {
+      t: "editRefused";
+      x: number;
+      y: number;
+      tile: TileData | null;
+      error: ErrorCode;
+    }
   | { t: "playerJoined"; player: PlayerState }
   | { t: "playerLeft"; id: number }
   | { t: "playerMoved"; id: number; x: number; y: number; dir: Dir }

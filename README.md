@@ -165,16 +165,23 @@ worlds you can enter, and a new world of your own. A world is private until its 
 makes it public, and "Everyone can" decides whether everyone may only play or also
 build. Under Access the owner and admins give players rights, admin, builder, player or
 blocked, which count in all subworlds too; only the owner makes admins. `world1` is
-public, everyone can build there, and it belongs to the first player. A subworld, such
+always public, everyone can build there at first, and it belongs to the first player.
+Who may not enter a world, or is blocked in `world1`, lands in `world1` or else in a
+world of their own. A player can create 10 worlds and subworlds an hour and 100 a
+week. A subworld, such
 as `castle.dungeon` in `castle`, is created from its overworld's menu; it has the same
 tile size and shares the overworld's tile library. A tile can be a portal (in the tile
 editor, "When used"): with `F` it takes players to the origin of another world or of a
-subworld of the same one. Travelling between overworlds pixelates the
+subworld of the same one. In a subworld a portal can also lead "Back": to where the
+player stood when they took a portal in, or to the overworld's origin. That is why
+players only enter subworlds through portals; who may build there can also enter them
+from the menu. Travelling between overworlds pixelates the
 screen, within one an iris closes and opens.
 
 **Menu:** your round profile picture at the top right opens the main menu. There you
 draw the picture, with the same tools as a bottom layer (only the circle shows), see how
-you sign in, connect Google and log out.
+you sign in, connect Google, switch the language, open the privacy policy and terms,
+and log out.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
 mouse wheel to zoom, `T` or `Esc` to go back to play mode. What players can't walk
@@ -224,7 +231,7 @@ painted with has a gold border; once you change the layer, **Update** saves the 
 into it. That, like saving under a name that exists, asks first and changes the library
 tile for everyone; tiles already painted with it stay the same.
 
-**Items:** the plus button in edit mode opens the item library. There you draw items,
+**Items:** "Manage world items" in edit mode opens the item library. There you draw items,
 as large as a tile and see-through where you don't paint, and choose whether players
 consume them or take them with them. "Place" puts one into the cell you click next. A
 cell holds one item at most, also where nobody can walk, and items lie under the top

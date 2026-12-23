@@ -1,15 +1,15 @@
 /* The plus button */
 
+/* The button at the bottom right: the inventory, or the world's items. */
 .open {
   position: fixed;
   right: 16px;
   bottom: 16px;
+  gap: 8px;
   box-shadow: var(--hard-shadow);
-  padding: 0;
-  width: 64px;
-  height: 64px;
-  font-size: 36px;
-  line-height: 1;
+  padding: 0 16px;
+  height: 48px;
+  font-size: 14px;
 }
 
 /* Library */
@@ -60,14 +60,6 @@
 }
 
 /* The inventory button, in the same corner in play mode */
-
-.inventory {
-  gap: 8px;
-  padding: 0 16px;
-  width: auto;
-  height: 48px;
-  font-size: 14px;
-}
 
 .inventory[aria-pressed="true"] {
   border-color: #000;

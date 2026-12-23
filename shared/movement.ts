@@ -122,6 +122,23 @@ export function canStep(
   return true;
 }
 
+/** Whether a player at this position touches nothing solid. */
+export function fitsAt(
+  position: Position,
+  tileSize: number,
+  solidAt: SolidAt,
+): boolean {
+  const { left, top, right, bottom } = area(position);
+  const lastX = Math.floor(right / tileSize);
+  const lastY = Math.floor(bottom / tileSize);
+  for (let y = Math.floor(top / tileSize); y <= lastY; y++) {
+    for (let x = Math.floor(left / tileSize); x <= lastX; x++) {
+      if (touches(position, { x, y }, tileSize, solidAt(x, y))) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Whether there is a way from one position to another that never goes back. The
  * client reports its position whenever it changes direction, so every honest

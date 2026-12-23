@@ -8,6 +8,7 @@ import {
   canMove,
   cellAt,
   cellCenter,
+  fitsAt,
   type Hitbox,
   hitboxLength,
   RUN_SPEED,
@@ -46,6 +47,7 @@ import {
   isSubworld,
   isWorldName,
   isWorldPart,
+  MAIN_WORLD,
   overworldOf,
   ROLES,
   sameFamily,
@@ -54,7 +56,7 @@ import {
 import { isSameSecret, newSessionToken, verifyPassword } from "./auth.ts";
 import type { Store, StoredLibraryContent, UserRow, WorldRow } from "./db.ts";
 import type { GoogleAuth } from "./google.ts";
-import { addOrigin, FIRST_WORLD } from "./seed.ts";
+import { addOrigin } from "./seed.ts";
 
 const AUTH_TIMEOUT_MS = 60_000;
 const MAX_FAILED_LOGINS = 5;
@@ -145,6 +147,15 @@ function send(client: Client, message: ServerMessage) {
 const isCoord = (value: unknown): value is number =>
   Number.isInteger(value) && Math.abs(value as number) <= MAX_COORD;
 
+/** Where a player stands in a world, in world pixels. */
+type Spot = { x: number; y: number; dir: Dir };
+
+/** How many worlds and subworlds a player may create in a while. */
+const WORLD_LIMITS = [
+  { count: 10, ms: 60 * 60 * 1000 },
+  { count: 100, ms: 7 * 24 * 60 * 60 * 1000 },
+];
+
 /** Messages that change a world, for players who may build in it. */
 const BUILDING = new Set<ClientMessage["t"]>([
   "setTile",
@@ -170,7 +181,7 @@ function parseInteraction(
   if (kind === "text" && typeof text === "string") {
     return text.length <= MAX_INTERACTION_TEXT ? { kind, text } : undefined;
   }
-  if (kind === "portal" && typeof world === "string") {
+  if (kind === "portal" && (world === null || typeof world === "string")) {
     return isPortalTarget(from, world) ? { kind, world } : undefined;
   }
   return undefined;
@@ -242,7 +253,11 @@ export class GameServer {
       return;
     }
     if (BUILDING.has(message.t) && !canBuild(client.access ?? null)) {
-      send(client, { t: "error", error: "noRights" });
+      if (message.t === "setTile" || message.t === "clearTile") {
+        this.refuseEdit(client, message.x, message.y, "noRights");
+      } else {
+        send(client, { t: "error", error: "noRights" });
+      }
       return;
     }
 
@@ -278,7 +293,7 @@ export class GameServer {
       case "setAvatar":
         return this.setAvatar(client, message.pixels);
       case "enterWorld":
-        return this.travel(client, message.world, false);
+        return this.enterFromMenu(client, message.world);
       case "worldMenu":
         return this.sendWorldMenu(client);
       case "createWorld":
@@ -453,7 +468,7 @@ export class GameServer {
 
   /**
    * Logs a player in, into the world they asked for if they may enter it, or
-   * else into the first world.
+   * else into their home world.
    */
   private join(
     client: Client,
@@ -469,10 +484,21 @@ export class GameServer {
     const asked = isWorldName(worldName)
       ? this.store.findWorld(worldName)
       : undefined;
-    const allowed = asked && this.accessFor(user.id, asked) ? asked : undefined;
-    const world = allowed ?? this.store.findWorld(FIRST_WORLD.name);
-    const access = world && this.accessFor(user.id, world);
-    if (!world || !access) {
+    const askedAccess = asked && this.accessFor(user.id, asked);
+    let target: { world: WorldRow; access: Access } | null = null;
+    let notice: ErrorCode | null = asked ? "noAccess" : "unknownWorld";
+    if (asked && askedAccess) {
+      if (this.mayJoinDirectly(user.id, asked, askedAccess)) {
+        target = { world: asked, access: askedAccess };
+        notice = null;
+      } else {
+        // Its overworld, where the same rights count.
+        target = { world: this.overworldRow(asked)!, access: askedAccess };
+        notice = "portalOnly";
+      }
+    }
+    target ??= this.homeFor(user.id);
+    if (!target) {
       send(client, { t: "authError", error: "noAccess" });
       return;
     }
@@ -489,21 +515,53 @@ export class GameServer {
 
     client.user = { id: user.id, name: user.name };
     client.token = token;
-    this.enter(client, world, access, null, null);
-    if (!allowed) {
-      send(client, { t: "error", error: asked ? "noAccess" : "unknownWorld" });
-    }
+    this.enter(client, target.world, target.access, null, null);
+    if (notice) send(client, { t: "error", error: notice });
   }
 
   /**
-   * Puts a player into a world, at a cell or where they were last, and tells
+   * Players only reach a subworld through its portals, so that its way back
+   * knows where they came from. Who builds there may also go there directly,
+   * and so may who came through a portal before, to log in again.
+   */
+  private mayJoinDirectly(userId: number, world: WorldRow, access: Access) {
+    return (
+      !isSubworld(world.name) ||
+      canBuild(access) ||
+      this.store.getEntry(userId, world.id) !== undefined
+    );
+  }
+
+  /**
+   * Where a player goes who can't be where they wanted: the main world, else
+   * one of their own, else any they may enter, but never back into the
+   * family of the world they are `leaving`.
+   */
+  private homeFor(userId: number, leaving?: string) {
+    const main = this.store.findWorld(MAIN_WORLD);
+    const enterable = this.store.listEnterable(userId);
+    const candidates = [
+      ...(main ? [main] : []),
+      ...enterable.filter((world) => world.owner_id === userId),
+      ...enterable,
+    ];
+    for (const world of candidates) {
+      if (leaving && sameFamily(world.name, leaving)) continue;
+      const access = this.accessFor(userId, world);
+      if (access) return { world, access };
+    }
+    return null;
+  }
+
+  /**
+   * Puts a player into a world, at a spot or where they were last, and tells
    * them everything about it and everyone there about them.
    */
   private enter(
     client: Client,
     world: WorldRow,
     access: Access,
-    at: { x: number; y: number } | null,
+    at: Spot | null,
     arrival: Arrival | null,
   ) {
     const user = this.store.findUser(client.user!.id)!;
@@ -512,12 +570,7 @@ export class GameServer {
       room = new Room(world);
       this.rooms.set(world.id, room);
     }
-    const position = at
-      ? {
-          ...cellCenter(at, world.tile_size),
-          dir: client.player?.dir ?? ("down" as const),
-        }
-      : this.startPosition(user.id, world);
+    const position = at ?? this.startPosition(user.id, world);
     const player: PlayerState = {
       id: user.id,
       name: user.name,
@@ -609,15 +662,8 @@ export class GameServer {
   }
 
   private sendWorldMenu(client: Client) {
-    const userId = client.user!.id;
-    const roles = this.store.rolesOf(userId);
     const worlds = this.store
-      .listOverworlds()
-      .filter((world) => {
-        if (world.owner_id === userId) return true;
-        const role = roles.get(world.id);
-        return role ? role !== "blocked" : world.is_public === 1;
-      })
+      .listEnterable(client.user!.id)
       .map((world) => this.summary(world));
     const over = this.overworldRow(client.room!.world)!;
     const subworlds = this.store
@@ -630,29 +676,78 @@ export class GameServer {
   }
 
   /**
-   * Takes a player to another world: through a portal to its origin, from the
-   * menu to where they were last.
+   * Takes a player to another world: to its origin, to a spot, or with null
+   * to where they were last. Returns the world they arrived in.
    */
-  private travel(client: Client, name: unknown, toOrigin: boolean) {
+  private travel(
+    client: Client,
+    name: unknown,
+    at: Spot | "origin" | null,
+  ): WorldRow | null {
     const world = isWorldName(name) ? this.store.findWorld(name) : undefined;
     if (!world) {
       send(client, { t: "error", error: "unknownWorld" });
-      return;
+      return null;
     }
     const access = this.accessFor(client.user!.id, world);
     if (!access) {
       send(client, { t: "error", error: "noAccess" });
-      return;
+      return null;
     }
     const from = client.room!.world.name;
+    const spot =
+      at === "origin"
+        ? { ...cellCenter(ORIGIN, world.tile_size), dir: client.player!.dir }
+        : at;
     this.leave(client);
     this.enter(
       client,
       world,
       access,
-      toOrigin ? ORIGIN : null,
+      spot,
       sameFamily(from, world.name) ? "subworld" : "overworld",
     );
+    return world;
+  }
+
+  /** To where they were last; subworlds as in `mayJoinDirectly`. */
+  private enterFromMenu(client: Client, name: unknown) {
+    const world = isWorldName(name) ? this.store.findWorld(name) : undefined;
+    const access = world && this.accessFor(client.user!.id, world);
+    if (
+      world &&
+      access &&
+      !this.mayJoinDirectly(client.user!.id, world, access)
+    ) {
+      send(client, { t: "error", error: "portalOnly" });
+      return;
+    }
+    this.travel(client, name, null);
+  }
+
+  /**
+   * Through a subworld's way back: to where the player stood when they took
+   * the portal in, or to the overworld's origin if that is unknown or
+   * blocked now.
+   */
+  private goBack(client: Client) {
+    const here = client.room!.world;
+    if (!isSubworld(here.name)) return;
+    const entry = this.store.getEntry(client.user!.id, here.id);
+    const from = entry && this.store.findWorldById(entry.from_world);
+    if (entry && from && sameFamily(from.name, here.name)) {
+      const spot: Spot = {
+        x: entry.pixel_x,
+        y: entry.pixel_y,
+        dir: isDir(entry.dir) ? entry.dir : "down",
+      };
+      const solidAt: SolidAt = (x, y) => this.store.solidAt(from.id, x, y);
+      if (fitsAt(spot, from.tile_size, solidAt)) {
+        this.travel(client, from.name, spot);
+        return;
+      }
+    }
+    this.travel(client, overworldOf(here.name), "origin");
   }
 
   private createWorld(client: Client, name: unknown, tileSize: unknown) {
@@ -665,10 +760,27 @@ export class GameServer {
       send(client, { t: "error", error: "worldTaken" });
       return;
     }
-    const id = this.store.createWorld(name, size, client.user!.id);
+    if (this.createdTooMany(client)) return;
+    const id = this.store.createWorld(
+      name,
+      size,
+      client.user!.id,
+      client.user!.id,
+    );
     addOrigin(this.store, id, size);
     console.log(`[game] ${client.user!.name} created ${name}`);
-    this.travel(client, name, false);
+    this.travel(client, name, null);
+  }
+
+  /** Tells the player if they reached one of the WORLD_LIMITS. */
+  private createdTooMany(client: Client): boolean {
+    const now = Date.now();
+    const reached = WORLD_LIMITS.some(
+      ({ count, ms }) =>
+        this.store.countWorldsCreated(client.user!.id, now - ms) >= count,
+    );
+    if (reached) send(client, { t: "error", error: "tooManyWorlds" });
+    return reached;
   }
 
   /** In the overworld the player is in, with its tile size. */
@@ -687,10 +799,16 @@ export class GameServer {
       send(client, { t: "error", error: "worldTaken" });
       return;
     }
-    const id = this.store.createWorld(name, over.tile_size, null);
+    if (this.createdTooMany(client)) return;
+    const id = this.store.createWorld(
+      name,
+      over.tile_size,
+      null,
+      client.user!.id,
+    );
     addOrigin(this.store, id, over.tile_size);
     console.log(`[game] ${client.user!.name} created ${name}`);
-    this.travel(client, name, false);
+    this.travel(client, name, null);
   }
 
   private setWorldAccess(
@@ -703,6 +821,10 @@ export class GameServer {
     }
     const over = this.overworldRow(client.room!.world)!;
     const publicRole = message.publicRole === "builder" ? "builder" : "player";
+    if (over.name === MAIN_WORLD && message.isPublic !== true) {
+      send(client, { t: "error", error: "noRights" });
+      return;
+    }
     this.store.setWorldAccess(over.id, message.isPublic === true, publicRole);
     this.recheck(over.name);
     this.sendWorldMenu(client);
@@ -762,18 +884,13 @@ export class GameServer {
     }
   }
 
-  /** To the first world, or out of the game if they can't be there either. */
+  /** To their home world, or out of the game if there is none. */
   private sendAway(client: Client) {
-    const home = this.store.findWorld(FIRST_WORLD.name);
-    const from = client.room!.world.name;
-    const access =
-      home && !sameFamily(home.name, from)
-        ? this.accessFor(client.user!.id, home)
-        : null;
+    const home = this.homeFor(client.user!.id, client.room!.world.name);
     send(client, { t: "error", error: "noAccess" });
-    if (home && access) {
+    if (home) {
       this.leave(client);
-      this.enter(client, home, access, null, "overworld");
+      this.enter(client, home.world, home.access, null, "overworld");
       return;
     }
     send(client, { t: "kicked", error: "noAccess" });
@@ -914,8 +1031,19 @@ export class GameServer {
     if (target.use === "item") return this.useItem(client, target);
     if (target.interaction.kind === "portal") {
       const { world } = target.interaction;
-      if (isPortalTarget(room.world.name, world))
-        this.travel(client, world, true);
+      if (world === null) return this.goBack(client);
+      if (!isPortalTarget(room.world.name, world)) return;
+      const { x, y, dir } = client.player!;
+      const arrived = this.travel(client, world, "origin");
+      // For the way back out of the subworld.
+      if (arrived && isSubworld(arrived.name) && arrived.id !== room.world.id) {
+        this.store.saveEntry(client.user!.id, arrived.id, {
+          from_world: room.world.id,
+          pixel_x: x,
+          pixel_y: y,
+          dir,
+        });
+      }
       return;
     }
     const text = target.interaction.text.trim() || "...";
@@ -970,7 +1098,7 @@ export class GameServer {
       top === undefined ||
       drawn === undefined
     ) {
-      send(client, { t: "error", error: "invalidTile" });
+      this.refuseEdit(client, x, y, "invalidTile");
       return;
     }
     // The origin is the spawn point, so it must stay walkable.
@@ -996,14 +1124,24 @@ export class GameServer {
     });
   }
 
+  /**
+   * Tells the sender of an edit that wasn't applied what the cell holds, so
+   * that their client stops waiting for it and shows the same as the others.
+   */
+  private refuseEdit(client: Client, x: unknown, y: unknown, error: ErrorCode) {
+    if (!isCoord(x) || !isCoord(y)) {
+      send(client, { t: "error", error });
+      return;
+    }
+    const tile = this.store.getTile(client.room!.world.id, x, y);
+    send(client, { t: "editRefused", x, y, tile, error });
+  }
+
   private clearTile(client: Client, x: unknown, y: unknown) {
     const room = client.room!;
     if (!isCoord(x) || !isCoord(y)) return;
     if (isOrigin(x, y)) {
-      send(client, {
-        t: "error",
-        error: "originFixed",
-      });
+      this.refuseEdit(client, x, y, "originFixed");
       return;
     }
     this.store.deleteTile(room.world.id, x, y);

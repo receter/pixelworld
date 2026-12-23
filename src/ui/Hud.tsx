@@ -5,7 +5,6 @@ import { canBuild } from "../../shared/worlds.ts";
 import { defaultAvatar } from "../game/avatar.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
 import { Avatar } from "./Avatar.tsx";
-import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./Hud.module.css";
 import items from "./Items.module.css";
 import ui from "./ui.module.css";
@@ -115,10 +114,6 @@ export function Hud({ client, ui: state }: Props) {
           <Avatar pixels={state.avatar ?? fallback} scale={1} />
         </button>
       </div>
-      {/* The panels cover this side. */}
-      {!panelOpen && !(state.inventoryOpen && !edit) && (
-        <FooterLinks className={styles.legal} />
-      )}
       {!edit && (
         <button
           className={`${ui.button} ${items.open} ${items.inventory}`}
@@ -134,14 +129,10 @@ export function Hud({ client, ui: state }: Props) {
         <button
           className={`${ui.button} ${placing ? "" : ui.primary} ${items.open}`}
           onClick={() => client.openItems(placing?.id)}
-          aria-label={intl.formatMessage({
-            id: placing ? "items.cancelPlacing" : "items.open",
-          })}
-          title={intl.formatMessage({
-            id: placing ? "items.cancelPlacing" : "items.open",
-          })}
         >
-          {placing ? "×" : "+"}
+          <FormattedMessage
+            id={placing ? "items.cancelPlacing" : "items.open"}
+          />
         </button>
       )}
 

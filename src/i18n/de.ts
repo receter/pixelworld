@@ -78,6 +78,7 @@ export const de: Record<MessageId, string> = {
   "worldMenu.onlineCount": "{count} online",
   "worldMenu.here": "Du bist hier",
   "worldMenu.enter": "Betreten",
+  "worldMenu.portalsOnly": "Durch Portale",
   "worldMenu.create": "Anlegen",
   "worldMenu.subworldName": "Name der neuen Unterwelt",
   "worldMenu.subworldPlaceholder": "z. B. kerker",
@@ -89,6 +90,8 @@ export const de: Record<MessageId, string> = {
     "Kleinbuchstaben, Ziffern und Bindestriche. Sie gehört dir und ist privat, bis du sie öffentlich machst.",
   "worldMenu.isPublic": "Öffentliche Welt",
   "worldMenu.publicHint": "Alle können sie betreten, außer wer gesperrt ist.",
+  "worldMenu.alwaysPublicHint":
+    "Die Hauptwelt ist immer öffentlich. Alle können sie betreten, außer wer gesperrt ist.",
   "worldMenu.privateHint": "Nur du und die Spieler unten können sie betreten.",
   "worldMenu.everyoneCan": "Alle können",
   "worldMenu.everyonePlay": "spielen",
@@ -203,6 +206,10 @@ export const de: Record<MessageId, string> = {
   "editor.interaction.text": "Text",
   "editor.interaction.portal": "Portal",
   "editor.portalWorld": "In die Welt",
+  "editor.portalBack": "Zurück",
+  "editor.portalTo": "In eine Welt",
+  "editor.portalBackHint":
+    "Bringt Spieler dorthin zurück, wo sie standen, als sie durch ein Portal hereinkamen, oder zum Ursprung von {world}.",
   "editor.portalHint":
     "Spieler kommen an ihrem Ursprung an. In jede Welt oder in eine Unterwelt von {world}.",
   "editor.portalInvalid":
@@ -240,7 +247,7 @@ export const de: Record<MessageId, string> = {
   "library.deleteConfirmHint": "Zum Löschen noch einmal klicken",
   "library.deleteArmed": "Löschen?",
 
-  "items.open": "Items",
+  "items.open": "Items der Welt verwalten",
   "items.title": "Items",
   "items.create": "Neues Item erstellen",
   "items.empty": "Noch keine Items. Zeichne das erste!",
@@ -303,6 +310,9 @@ export const de: Record<MessageId, string> = {
   "notice.noRights": "Das darfst du hier nicht",
   "notice.invalidWorldName": "Ungültiger Weltname",
   "notice.worldTaken": "Eine Welt mit diesem Namen gibt es schon",
+  "notice.portalOnly": "Diese Unterwelt betritt man nur durch ihre Portale",
+  "notice.tooManyWorlds":
+    "Du hast zuletzt viele Welten erstellt. Versuch es später noch einmal.",
   "notice.unknownPlayer": "Einen Spieler mit diesem Namen gibt es nicht",
   "notice.cellOccupied": "Auf diesem Feld liegt schon ein Item",
   "notice.unreachable": "Der Server ist nicht erreichbar",

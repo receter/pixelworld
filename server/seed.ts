@@ -1,9 +1,13 @@
 import { ORIGIN } from "../shared/protocol.ts";
+import { MAIN_WORLD } from "../shared/worlds.ts";
 import { hashPassword } from "./auth.ts";
 import type { Store } from "./db.ts";
 
-/** Public and open to building, as everything was before there were rights. */
-export const FIRST_WORLD = { name: "world1", tileSize: 32 };
+/**
+ * Starts open to building, as everything was before there were rights, and
+ * stays public.
+ */
+export const FIRST_WORLD = { name: MAIN_WORLD, tileSize: 32 };
 /** Also gets the worlds of deleted players. */
 export const FIRST_PLAYER = {
   name: "receter",
@@ -28,6 +32,7 @@ export function seed(store: Store) {
       FIRST_WORLD.name,
       FIRST_WORLD.tileSize,
       owner.id,
+      null,
     );
     store.setWorldAccess(id, true, "builder");
     world = store.findWorld(FIRST_WORLD.name)!;
@@ -42,6 +47,10 @@ export function seed(store: Store) {
     console.log(
       `[seed] "${world.name}" is public and belongs to ${owner.name}`,
     );
+  } else if (world.is_public !== 1) {
+    // From before it was always public.
+    store.setWorldAccess(world.id, true, world.public_role);
+    console.log(`[seed] "${world.name}" is public again`);
   }
   addOrigin(store, world.id, world.tile_size);
 }

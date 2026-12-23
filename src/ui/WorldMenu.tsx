@@ -4,9 +4,11 @@ import { FormattedMessage, useIntl } from "react-intl";
 import type { Member, WorldSummary } from "../../shared/protocol.ts";
 import {
   canAssign,
+  canBuild,
   canManage,
   isSubworld,
   isWorldPart,
+  MAIN_WORLD,
   overworldOf,
   type Role,
   ROLES,
@@ -171,7 +173,12 @@ function Overview({ client, state }: { client: GameClient; state: UiState }) {
             <FormattedMessage id="worldMenu.loading" />
           </p>
         ) : (
-          <WorldList client={client} worlds={family} here={world.name} />
+          <WorldList
+            client={client}
+            worlds={family}
+            here={world.name}
+            portalsOnly={!canBuild(world.access)}
+          />
         )}
         {canManage(world.access) && (
           <CreateSubworld client={client} over={over} />
@@ -197,15 +204,20 @@ function OnlineEntry({
   );
 }
 
-/** Worlds to go to, the one the player is in marked. */
+/**
+ * Worlds to go to, the one the player is in marked. With `portalsOnly`,
+ * subworlds are only reached through their portals.
+ */
 function WorldList({
   client,
   worlds,
   here,
+  portalsOnly = false,
 }: {
   client: GameClient;
   worlds: WorldSummary[];
   here: string;
+  portalsOnly?: boolean;
 }) {
   if (worlds.length === 0) {
     return (
@@ -243,6 +255,10 @@ function WorldList({
           {world.name === here ? (
             <span className={styles.here}>
               <FormattedMessage id="worldMenu.here" />
+            </span>
+          ) : portalsOnly && isSubworld(world.name) ? (
+            <span className={styles.portalsOnly}>
+              <FormattedMessage id="worldMenu.portalsOnly" />
             </span>
           ) : (
             <button
@@ -371,6 +387,7 @@ function Access({ client, state }: { client: GameClient; state: UiState }) {
   const { formatMessage: t } = useIntl();
   const world = state.world!;
   const { access } = world;
+  const alwaysPublic = overworldOf(world.name) === MAIN_WORLD;
   const members = state.worldMenu?.members ?? null;
   const assignable = ROLES.filter((role) => canAssign(access, role));
   const [name, setName] = useState("");
@@ -391,6 +408,7 @@ function Access({ client, state }: { client: GameClient; state: UiState }) {
               <input
                 type="checkbox"
                 checked={world.isPublic}
+                disabled={alwaysPublic}
                 onChange={(e) =>
                   client.setWorldAccess(e.target.checked, world.publicRole)
                 }
@@ -402,9 +420,11 @@ function Access({ client, state }: { client: GameClient; state: UiState }) {
                 <small>
                   <FormattedMessage
                     id={
-                      world.isPublic
-                        ? "worldMenu.publicHint"
-                        : "worldMenu.privateHint"
+                      alwaysPublic
+                        ? "worldMenu.alwaysPublicHint"
+                        : world.isPublic
+                          ? "worldMenu.publicHint"
+                          : "worldMenu.privateHint"
                     }
                   />
                 </small>

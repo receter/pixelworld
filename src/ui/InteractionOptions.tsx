@@ -5,7 +5,11 @@ import {
   type Interaction,
   MAX_INTERACTION_TEXT,
 } from "../../shared/protocol.ts";
-import { isPortalTarget, overworldOf } from "../../shared/worlds.ts";
+import {
+  isPortalTarget,
+  isSubworld,
+  overworldOf,
+} from "../../shared/worlds.ts";
 import styles from "./InteractionOptions.module.css";
 import panel from "./SidePanel.module.css";
 import ui from "./ui.module.css";
@@ -43,13 +47,17 @@ export function InteractionOptions({
     typing.current = true;
   };
 
+  const step = (next: Interaction | null) => {
+    typing.current = false;
+    onChange(next, true);
+  };
   const choose = (next: Kind) => {
     if (next === kind) return;
-    typing.current = false;
-    if (next === null) onChange(null, true);
-    else if (next === "text") onChange({ kind: "text", text: "" }, true);
-    // To the world it is in at first, which is always allowed.
-    else onChange({ kind: "portal", world }, true);
+    if (next === null) step(null);
+    else if (next === "text") step({ kind: "text", text: "" });
+    // A subworld's portal leads back at first, others to the world they are
+    // in, which is always allowed.
+    else step({ kind: "portal", world: isSubworld(world) ? null : world });
   };
 
   return (
@@ -100,6 +108,7 @@ export function InteractionOptions({
           suggestions={suggestions}
           onFocus={() => (typing.current = false)}
           onChange={type}
+          onSwitch={step}
         />
       )}
     </section>
@@ -109,8 +118,9 @@ export function InteractionOptions({
 type Portal = Extract<Interaction, { kind: "portal" }>;
 
 /**
- * Where a portal leads: the origin of that world. Only a target the server
- * takes reaches the tile; until then the field keeps what is typed.
+ * Where a portal leads: the origin of a world, or in a subworld back to
+ * where the player came in. Only a target the server takes reaches the
+ * tile; until then the field keeps what is typed.
  */
 function PortalTarget({
   portal,
@@ -118,19 +128,26 @@ function PortalTarget({
   suggestions,
   onFocus,
   onChange,
+  onSwitch,
 }: {
   portal: Portal;
   world: string;
   suggestions: string[];
   onFocus: () => void;
+  /** While typing a world. */
   onChange: (next: Interaction) => void;
+  /** Between back and a world, which is one undo step. */
+  onSwitch: (next: Interaction) => void;
 }) {
-  const [draft, setDraft] = useState(portal.world);
+  const back = portal.world === null;
+  const [draft, setDraft] = useState(portal.world ?? world);
   // Undo, or someone else, changed the portal: show that instead.
   const [shown, setShown] = useState(portal.world);
   if (portal.world !== shown) {
     setShown(portal.world);
-    if (portal.world !== draft) setDraft(portal.world);
+    if (portal.world !== null && portal.world !== draft) {
+      setDraft(portal.world);
+    }
   }
   const valid = isPortalTarget(world, draft);
 
@@ -141,6 +158,64 @@ function PortalTarget({
 
   return (
     <div className={styles.portal}>
+      {isSubworld(world) && (
+        <div className={styles.kinds} role="group">
+          <button
+            className={`${ui.button} ${ui.tool} ${styles.kind}`}
+            aria-pressed={back}
+            onClick={() => !back && onSwitch({ kind: "portal", world: null })}
+          >
+            <FormattedMessage id="editor.portalBack" />
+          </button>
+          <button
+            className={`${ui.button} ${ui.tool} ${styles.kind}`}
+            aria-pressed={!back}
+            onClick={() =>
+              back && onSwitch({ kind: "portal", world: valid ? draft : world })
+            }
+          >
+            <FormattedMessage id="editor.portalTo" />
+          </button>
+        </div>
+      )}
+      {back ? (
+        <p className={panel.hint}>
+          <FormattedMessage
+            id="editor.portalBackHint"
+            values={{ world: overworldOf(world) }}
+          />
+        </p>
+      ) : (
+        <PortalWorld
+          draft={draft}
+          valid={valid}
+          world={world}
+          suggestions={suggestions}
+          onFocus={onFocus}
+          onEdit={edit}
+        />
+      )}
+    </div>
+  );
+}
+
+function PortalWorld({
+  draft,
+  valid,
+  world,
+  suggestions,
+  onFocus,
+  onEdit,
+}: {
+  draft: string;
+  valid: boolean;
+  world: string;
+  suggestions: string[];
+  onFocus: () => void;
+  onEdit: (next: string) => void;
+}) {
+  return (
+    <>
       <label className={styles.field}>
         <span>
           <FormattedMessage id="editor.portalWorld" />
@@ -152,7 +227,7 @@ function PortalTarget({
           spellCheck={false}
           autoCapitalize="off"
           onFocus={onFocus}
-          onChange={(e) => edit(e.target.value.trim().toLowerCase())}
+          onChange={(e) => onEdit(e.target.value.trim().toLowerCase())}
         />
         <datalist id="portal-worlds">
           {suggestions
@@ -168,6 +243,6 @@ function PortalTarget({
           values={{ world: overworldOf(world) }}
         />
       </p>
-    </div>
+    </>
   );
 }

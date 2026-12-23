@@ -203,10 +203,19 @@ export class GameClient {
   private reconnectAttempt = 0;
   private reconnectTimer: number | undefined;
   private toastTimer: number | undefined;
-  /** Cells with edits of ours that the server hasn't confirmed yet. */
+  /**
+   * Cells with edits of ours that the server hasn't confirmed yet. `refused`
+   * says the server turned one down, so the cell takes its last answer.
+   */
   private edits = new Map<
     string,
-    { cell: Cell; unconfirmed: number; unsent: boolean; timer?: number }
+    {
+      cell: Cell;
+      unconfirmed: number;
+      unsent: boolean;
+      refused?: boolean;
+      timer?: number;
+    }
   >();
   /** Library tiles used since the library was last sorted, oldest first. */
   private usedTiles: number[] = [];
@@ -382,7 +391,11 @@ export class GameClient {
     this.send({ t: "setMember", name, role });
   }
 
-  /** Sends what is still waiting, before going to another world. */
+  /**
+   * Sends what is still waiting, before going to another world. Edits that
+   * are still waiting when the server moves us are dropped, because they
+   * would land in the new world.
+   */
   private flushEdits() {
     for (const [key, edit] of this.edits) {
       if (!edit.unsent) continue;
@@ -553,6 +566,12 @@ export class GameClient {
           null,
           message.by,
         );
+      case "editRefused":
+        this.showToast(message.error);
+        return this.onEditRefused(
+          { x: message.x, y: message.y },
+          message.tile && decodeTile(message.tile),
+        );
       case "playerJoined": {
         const { player } = message;
         this.others.set(player.id, walkerFrom(player));
@@ -638,9 +657,11 @@ export class GameClient {
       SESSION_KEY,
       JSON.stringify({ token: message.token, name: message.you.name }),
     );
-    // Edits the server may have missed while the connection was down.
+    // Edits the server may have missed while the connection was down, if we
+    // are back in the world they were made in.
     const missed =
-      this.ui.status === "reconnecting"
+      this.ui.status === "reconnecting" &&
+      message.world.name === this.ui.world?.name
         ? [...this.edits.values()].map(({ cell }) => ({
             cell,
             content: this.getTile(cell.x, cell.y) ?? null,
@@ -716,15 +737,43 @@ export class GameClient {
     const edit = this.edits.get(key);
     if (by === this.me?.id) {
       // Our own edit coming back. It is on screen already, maybe with newer
-      // changes on top, so there is nothing to apply.
+      // changes on top, so there is nothing to apply, unless a later one was
+      // refused and this is the last answer.
       if (edit) {
         edit.unconfirmed--;
+        if (edit.refused && edit.unconfirmed === 0)
+          this.showTile(cell, content);
         this.forgetEditIfDone(key);
       }
       return;
     }
     // The server will process our edit after this one, so ours wins.
     if (edit && (edit.unsent || edit.unconfirmed > 0)) return;
+    this.showTile(cell, content);
+  }
+
+  /**
+   * One of our edits wasn't applied: the cell shows what the server has, and
+   * we stop sending what we had.
+   */
+  private onEditRefused(cell: Cell, content: TileContent) {
+    const key = tileKey(cell.x, cell.y);
+    const edit = this.edits.get(key);
+    if (edit) {
+      edit.unconfirmed = Math.max(0, edit.unconfirmed - 1);
+      edit.unsent = false;
+      edit.refused = true;
+      window.clearTimeout(edit.timer);
+      edit.timer = undefined;
+      this.forgetEditIfDone(key);
+      // Answers to edits sent after this one are still on the way.
+      if (edit.unconfirmed > 0) return;
+    }
+    this.showTile(cell, content);
+  }
+
+  /** A change from the server, which the tile editor follows. */
+  private showTile(cell: Cell, content: TileContent) {
     this.putTile(cell, content);
     const { selected, selectedChanges, tilesVersion } = this.ui;
     const isSelected = selected?.x === cell.x && selected.y === cell.y;
@@ -875,6 +924,7 @@ export class GameClient {
 
   interact() {
     if (!this.getInteractionTarget()) return;
+    this.flushEdits(); // a portal may lead to another world
     this.syncPlayer(); // the server finds the target from where we are now
     this.send({ t: "interact" });
   }
@@ -975,6 +1025,7 @@ export class GameClient {
     const edit = this.edits.get(key) ?? { cell, unconfirmed: 0, unsent: false };
     this.edits.set(key, edit);
     edit.unsent = true;
+    edit.refused = false;
     if (edit.timer === undefined) this.sendEdit(key);
   }
 

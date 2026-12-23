@@ -35,3 +35,9 @@
 .connect {
   padding: 2px 8px;
 }
+
+/* Legal pages and the language, at the bottom above the buttons. */
+.links {
+  justify-content: flex-start;
+  margin-top: auto;
+}

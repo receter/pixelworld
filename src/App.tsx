@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 
+import { MAIN_WORLD } from "../shared/worlds.ts";
 import { GameClient } from "./game/GameClient.ts";
 import { GameCanvas } from "./ui/GameCanvas.tsx";
 import { Hud } from "./ui/Hud.tsx";
@@ -12,7 +13,8 @@ import { SignupScreen } from "./ui/SignupScreen.tsx";
 import { TileEditor } from "./ui/TileEditor.tsx";
 import { WorldMenu } from "./ui/WorldMenu.tsx";
 
-const worldName = new URLSearchParams(location.search).get("world") ?? "world1";
+const worldName =
+  new URLSearchParams(location.search).get("world") ?? MAIN_WORLD;
 
 // One client for the page's lifetime; it logs in right away if it can.
 const client = new GameClient(worldName);

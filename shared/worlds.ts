@@ -14,6 +14,12 @@ export const isWorldName = (name: unknown): name is string =>
 export const isWorldPart = (name: unknown): name is string =>
   typeof name === "string" && PART_NAME.test(name);
 
+/**
+ * Where everyone starts and goes when they may not be anywhere else. It is
+ * always public, so it can't be made private.
+ */
+export const MAIN_WORLD = "world1";
+
 /** The overworld a world belongs to, which is itself for an overworld. */
 export const overworldOf = (name: string) => name.split(".")[0];
 
@@ -25,10 +31,13 @@ export const sameFamily = (a: string, b: string) =>
 
 /**
  * Where a portal in `from` may lead: to any overworld, and to subworlds of
- * the same overworld. Others may follow later.
+ * the same overworld. Others may follow later. Null is the way back, which
+ * only subworlds have.
  */
-export const isPortalTarget = (from: string, to: string) =>
-  isWorldName(to) && (!isSubworld(to) || sameFamily(from, to));
+export const isPortalTarget = (from: string, to: string | null) =>
+  to === null
+    ? isSubworld(from)
+    : isWorldName(to) && (!isSubworld(to) || sameFamily(from, to));
 
 /** The tile sizes a new world can have, in pixels. */
 export const TILE_SIZES = [16, 24, 32] as const;

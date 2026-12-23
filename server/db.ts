@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS worlds (
   owner_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
   is_public   INTEGER NOT NULL DEFAULT 0,
   public_role TEXT    NOT NULL DEFAULT 'player',
+  created_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at  INTEGER
 );
 
@@ -53,6 +54,18 @@ CREATE TABLE IF NOT EXISTS world_members (
   added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   added_at INTEGER NOT NULL,
   PRIMARY KEY (world_id, user_id)
+);
+
+-- Where a player stood when they took a portal into a subworld, for its way
+-- back. One row per player and subworld.
+CREATE TABLE IF NOT EXISTS subworld_entries (
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  world_id   INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  from_world INTEGER NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  pixel_x    INTEGER NOT NULL,
+  pixel_y    INTEGER NOT NULL,
+  dir        TEXT    NOT NULL,
+  PRIMARY KEY (user_id, world_id)
 );
 
 CREATE TABLE IF NOT EXISTS tiles (
@@ -163,6 +176,13 @@ export interface WorldRow {
   public_role: PublicRole;
 }
 
+export interface EntryRow {
+  from_world: number;
+  pixel_x: number;
+  pixel_y: number;
+  dir: string;
+}
+
 const WORLD_COLUMNS = "id, name, tile_size, owner_id, is_public, public_role";
 
 /** A tile's top layer with its pixels as bytes. */
@@ -271,6 +291,11 @@ export class Store {
       "TEXT NOT NULL DEFAULT 'player'",
     );
     this.addMissingColumn("worlds", "created_at", "INTEGER");
+    this.addMissingColumn(
+      "worlds",
+      "created_by",
+      "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+    );
     // Subworlds share their overworld's library.
     this.db.exec(`
       UPDATE library SET world_id = (
@@ -447,14 +472,66 @@ export class Store {
       .get(name) as WorldRow | undefined;
   }
 
+  findWorldById(id: number): WorldRow | undefined {
+    return this.db
+      .prepare(`SELECT ${WORLD_COLUMNS} FROM worlds WHERE id = ?`)
+      .get(id) as WorldRow | undefined;
+  }
+
+  /** Where a player came into a subworld from, through a portal. */
+  getEntry(userId: number, worldId: number): EntryRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT from_world, pixel_x, pixel_y, dir FROM subworld_entries
+         WHERE user_id = ? AND world_id = ?`,
+      )
+      .get(userId, worldId) as EntryRow | undefined;
+  }
+
+  saveEntry(userId: number, worldId: number, entry: EntryRow) {
+    this.db
+      .prepare(
+        `INSERT INTO subworld_entries
+           (user_id, world_id, from_world, pixel_x, pixel_y, dir)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id, world_id) DO UPDATE SET
+           from_world = excluded.from_world, pixel_x = excluded.pixel_x,
+           pixel_y = excluded.pixel_y, dir = excluded.dir`,
+      )
+      .run(
+        userId,
+        worldId,
+        entry.from_world,
+        entry.pixel_x,
+        entry.pixel_y,
+        entry.dir,
+      );
+  }
+
   /** Subworlds have no owner of their own. */
-  createWorld(name: string, tileSize: number, ownerId: number | null): number {
+  createWorld(
+    name: string,
+    tileSize: number,
+    ownerId: number | null,
+    createdBy: number | null,
+  ): number {
     const result = this.db
       .prepare(
-        "INSERT INTO worlds (name, tile_size, owner_id, created_at) VALUES (?, ?, ?, ?)",
+        `INSERT INTO worlds (name, tile_size, owner_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(name, tileSize, ownerId, Date.now());
+      .run(name, tileSize, ownerId, createdBy, Date.now());
     return Number(result.lastInsertRowid);
+  }
+
+  /** How many worlds and subworlds this player created after `since`. */
+  countWorldsCreated(userId: number, since: number): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM worlds WHERE created_by = ? AND created_at > ?",
+      )
+      .get(userId, since) as { count: number };
+    return row.count;
   }
 
   setWorldAccess(worldId: number, isPublic: boolean, publicRole: PublicRole) {
@@ -477,13 +554,24 @@ export class Store {
     return row?.name ?? null;
   }
 
-  /** All overworlds, for finding the ones a player may enter. */
-  listOverworlds(): WorldRow[] {
+  /**
+   * The overworlds a player may enter: their own, those where they have a
+   * right other than blocked, and public ones where they have none. The same
+   * rules as GameServer.accessFor.
+   */
+  listEnterable(userId: number): WorldRow[] {
     return this.db
       .prepare(
-        `SELECT ${WORLD_COLUMNS} FROM worlds WHERE name NOT LIKE '%.%' ORDER BY name`,
+        `SELECT w.id, w.name, w.tile_size, w.owner_id, w.is_public, w.public_role
+         FROM worlds w
+         LEFT JOIN world_members m ON m.world_id = w.id AND m.user_id = ?
+         WHERE w.name NOT LIKE '%.%' AND (
+           w.owner_id IS ? OR
+           (m.role IS NULL AND w.is_public = 1) OR
+           (m.role IS NOT NULL AND m.role != 'blocked'))
+         ORDER BY w.name`,
       )
-      .all() as unknown as WorldRow[];
+      .all(userId, userId) as unknown as WorldRow[];
   }
 
   listSubworlds(overworld: string): WorldRow[] {
@@ -503,14 +591,6 @@ export class Store {
       )
       .get(worldId, userId) as { role: Role } | undefined;
     return row?.role;
-  }
-
-  /** The overworlds where this player has a right, with it. */
-  rolesOf(userId: number): Map<number, Role> {
-    const rows = this.db
-      .prepare("SELECT world_id, role FROM world_members WHERE user_id = ?")
-      .all(userId) as unknown as { world_id: number; role: Role }[];
-    return new Map(rows.map(({ world_id, role }) => [world_id, role]));
   }
 
   listMembers(worldId: number): Member[] {
@@ -548,15 +628,17 @@ export class Store {
          FROM tiles WHERE world_id = ?`,
       )
       .all(worldId) as unknown as TileRow[];
-    return rows.map((row) => ({
-      x: row.x,
-      y: row.y,
-      pixels: toBase64(row.pixels),
-      walkable: row.walkable === 1,
-      hitbox: row.hitbox && toBase64(row.hitbox),
-      interaction: parseInteraction(row.interaction),
-      top: topFromRow(row),
-    }));
+    return rows.map(tileData);
+  }
+
+  getTile(worldId: number, x: number, y: number): TileData | null {
+    const row = this.db
+      .prepare(
+        `SELECT x, y, pixels, walkable, hitbox, interaction, top_pixels, top_hide
+         FROM tiles WHERE world_id = ? AND x = ? AND y = ?`,
+      )
+      .get(worldId, x, y) as TileRow | undefined;
+    return row ? tileData(row) : null;
   }
 
   /** What blocks players in a cell. */
@@ -910,6 +992,18 @@ export class Store {
 
 function parseInteraction(json: string | null): Interaction | null {
   return json === null ? null : (JSON.parse(json) as Interaction);
+}
+
+function tileData(row: TileRow): TileData {
+  return {
+    x: row.x,
+    y: row.y,
+    pixels: toBase64(row.pixels),
+    walkable: row.walkable === 1,
+    hitbox: row.hitbox && toBase64(row.hitbox),
+    interaction: parseInteraction(row.interaction),
+    top: topFromRow(row),
+  };
 }
 
 function topFromRow(row: TopColumns): TopLayer | null {

@@ -77,6 +77,7 @@ export const en = {
   "worldMenu.onlineCount": "{count} online",
   "worldMenu.here": "You are here",
   "worldMenu.enter": "Enter",
+  "worldMenu.portalsOnly": "Through portals",
   "worldMenu.create": "Create",
   "worldMenu.subworldName": "Name of the new subworld",
   "worldMenu.subworldPlaceholder": "e.g. dungeon",
@@ -88,6 +89,8 @@ export const en = {
     "Lowercase letters, digits and dashes. It belongs to you and is private until you make it public.",
   "worldMenu.isPublic": "Public world",
   "worldMenu.publicHint": "Everyone can enter, except who is blocked.",
+  "worldMenu.alwaysPublicHint":
+    "The main world is always public. Everyone can enter, except who is blocked.",
   "worldMenu.privateHint": "Only you and the players below can enter.",
   "worldMenu.everyoneCan": "Everyone can",
   "worldMenu.everyonePlay": "play",
@@ -203,6 +206,10 @@ export const en = {
   "editor.interaction.text": "Text",
   "editor.interaction.portal": "Portal",
   "editor.portalWorld": "To world",
+  "editor.portalBack": "Back",
+  "editor.portalTo": "To a world",
+  "editor.portalBackHint":
+    "Takes players back to where they stood when they took a portal in, or to the origin of {world}.",
   "editor.portalHint":
     "Players arrive at its origin. To any world, or to a subworld of {world}.",
   "editor.portalInvalid": "Only to another world, or to a subworld of {world}.",
@@ -239,7 +246,7 @@ export const en = {
   "library.deleteConfirmHint": "Click again to delete",
   "library.deleteArmed": "Delete?",
 
-  "items.open": "Items",
+  "items.open": "Manage world items",
   "items.title": "Items",
   "items.create": "Create new item",
   "items.empty": "No items yet. Draw the first one!",
@@ -297,6 +304,9 @@ export const en = {
   "notice.noRights": "You may not do that here",
   "notice.invalidWorldName": "Invalid world name",
   "notice.worldTaken": "A world with this name already exists",
+  "notice.portalOnly": "This subworld can only be entered through its portals",
+  "notice.tooManyWorlds":
+    "You have created many worlds lately. Try again later.",
   "notice.unknownPlayer": "There is no player with this name",
   "notice.cellOccupied": "There already is an item in this cell",
   "notice.unreachable": "Can't reach the server. Is it running?",
