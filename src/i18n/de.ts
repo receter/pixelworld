@@ -203,9 +203,8 @@ export const de: Record<MessageId, string> = {
   "editor.interaction.text": "Text",
   "editor.interaction.portal": "Portal",
   "editor.portalWorld": "In die Welt",
-  "editor.portalCell": "Ankunft auf Feld",
   "editor.portalHint":
-    "In jede Welt oder in eine Unterwelt von {world}. Ein Feld, auf dem man nicht gehen kann, führt zum Ursprung.",
+    "Spieler kommen an ihrem Ursprung an. In jede Welt oder in eine Unterwelt von {world}.",
   "editor.portalInvalid":
     "Nur in eine andere Welt oder in eine Unterwelt von {world}.",
   "editor.textPlaceholder": "Was steht hier?",

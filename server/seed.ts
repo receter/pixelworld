@@ -4,7 +4,8 @@ import type { Store } from "./db.ts";
 
 /** Public and open to building, as everything was before there were rights. */
 export const FIRST_WORLD = { name: "world1", tileSize: 32 };
-const FIRST_PLAYER = {
+/** Also gets the worlds of deleted players. */
+export const FIRST_PLAYER = {
   name: "receter",
   // The default is for development only: it is public, so production sets its own.
   password: process.env.FIRST_PLAYER_PASSWORD || "12345",

@@ -18,29 +18,12 @@
   gap: 6px;
 }
 
-.field,
-.cell {
+.field {
   display: flex;
   flex-direction: column;
   gap: 3px;
   color: var(--muted);
   font-size: 12px;
-}
-
-.cell {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-}
-
-.cell span {
-  flex: 1;
-}
-
-.coord {
-  padding: 4px 6px;
-  width: 8ch;
-  min-height: 28px;
 }
 
 .invalid {

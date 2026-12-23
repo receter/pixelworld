@@ -3,7 +3,6 @@ import { FormattedMessage, useIntl } from "react-intl";
 
 import {
   type Interaction,
-  MAX_COORD,
   MAX_INTERACTION_TEXT,
 } from "../../shared/protocol.ts";
 import { isPortalTarget, overworldOf } from "../../shared/worlds.ts";
@@ -50,7 +49,7 @@ export function InteractionOptions({
     if (next === null) onChange(null, true);
     else if (next === "text") onChange({ kind: "text", text: "" }, true);
     // To the world it is in at first, which is always allowed.
-    else onChange({ kind: "portal", world, x: 0, y: 0 }, true);
+    else onChange({ kind: "portal", world }, true);
   };
 
   return (
@@ -108,31 +107,10 @@ export function InteractionOptions({
 }
 
 type Portal = Extract<Interaction, { kind: "portal" }>;
-type Draft = { world: string; x: string; y: string };
-
-const draftOf = ({ world, x, y }: Portal): Draft => ({
-  world,
-  x: String(x),
-  y: String(y),
-});
-
-const isCoord = (v: string) =>
-  v.trim() !== "" &&
-  Number.isInteger(Number(v)) &&
-  Math.abs(Number(v)) <= MAX_COORD;
-
-/** The portal the fields describe, or null while that isn't a valid one. */
-function parseDraft(from: string, { world, x, y }: Draft): Portal | null {
-  if (!isPortalTarget(from, world) || !isCoord(x) || !isCoord(y)) return null;
-  return { kind: "portal", world, x: Number(x), y: Number(y) };
-}
-
-const samePortal = (a: Portal | null, b: Portal | null) =>
-  a?.world === b?.world && a?.x === b?.x && a?.y === b?.y;
 
 /**
- * Where a portal leads. Only a target the server takes reaches the tile; until
- * then the fields keep what is typed.
+ * Where a portal leads: the origin of that world. Only a target the server
+ * takes reaches the tile; until then the field keeps what is typed.
  */
 function PortalTarget({
   portal,
@@ -147,22 +125,18 @@ function PortalTarget({
   onFocus: () => void;
   onChange: (next: Interaction) => void;
 }) {
-  const [draft, setDraft] = useState(() => draftOf(portal));
+  const [draft, setDraft] = useState(portal.world);
   // Undo, or someone else, changed the portal: show that instead.
-  const [shown, setShown] = useState(portal);
-  if (!samePortal(portal, shown)) {
-    setShown(portal);
-    if (!samePortal(portal, parseDraft(world, draft))) {
-      setDraft(draftOf(portal));
-    }
+  const [shown, setShown] = useState(portal.world);
+  if (portal.world !== shown) {
+    setShown(portal.world);
+    if (portal.world !== draft) setDraft(portal.world);
   }
-  const valid = parseDraft(world, draft) !== null;
+  const valid = isPortalTarget(world, draft);
 
-  const edit = (changes: Partial<Draft>) => {
-    const next = { ...draft, ...changes };
+  const edit = (next: string) => {
     setDraft(next);
-    const parsed = parseDraft(world, next);
-    if (parsed) onChange(parsed);
+    if (isPortalTarget(world, next)) onChange({ kind: "portal", world: next });
   };
 
   return (
@@ -174,11 +148,11 @@ function PortalTarget({
         <input
           className={ui.input}
           list="portal-worlds"
-          value={draft.world}
+          value={draft}
           spellCheck={false}
           autoCapitalize="off"
           onFocus={onFocus}
-          onChange={(e) => edit({ world: e.target.value.trim().toLowerCase() })}
+          onChange={(e) => edit(e.target.value.trim().toLowerCase())}
         />
         <datalist id="portal-worlds">
           {suggestions
@@ -188,23 +162,6 @@ function PortalTarget({
             ))}
         </datalist>
       </label>
-      <div className={styles.cell}>
-        <span>
-          <FormattedMessage id="editor.portalCell" />
-        </span>
-        {(["x", "y"] as const).map((axis) => (
-          <input
-            key={axis}
-            className={`${ui.input} ${styles.coord}`}
-            type="number"
-            step={1}
-            value={draft[axis]}
-            aria-label={axis}
-            onFocus={onFocus}
-            onChange={(e) => edit({ [axis]: e.target.value })}
-          />
-        ))}
-      </div>
       <p className={valid ? panel.hint : styles.invalid}>
         <FormattedMessage
           id={valid ? "editor.portalHint" : "editor.portalInvalid"}

@@ -22,7 +22,8 @@
   white-space: nowrap;
 }
 
-.button:hover:not(:disabled) {
+/* Pressed buttons have their own look, also when hovered. */
+.button:hover:not(:disabled, [aria-pressed="true"]) {
   border-color: #5a5874;
   background: #2b2938;
 }

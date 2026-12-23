@@ -203,9 +203,8 @@ export const en = {
   "editor.interaction.text": "Text",
   "editor.interaction.portal": "Portal",
   "editor.portalWorld": "To world",
-  "editor.portalCell": "Arrive at cell",
   "editor.portalHint":
-    "To any world, or to a subworld of {world}. An unwalkable cell takes players to the origin.",
+    "Players arrive at its origin. To any world, or to a subworld of {world}.",
   "editor.portalInvalid": "Only to another world, or to a subworld of {world}.",
   "editor.textPlaceholder": "What does it say?",
   "editor.textLabel": "Text that appears here",

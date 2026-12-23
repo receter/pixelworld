@@ -166,17 +166,12 @@ function parseInteraction(
 ): Interaction | null | undefined {
   if (value === null || value === undefined) return null;
   if (typeof value !== "object") return undefined;
-  const { kind, text, world, x, y } = value as Record<string, unknown>;
+  const { kind, text, world } = value as Record<string, unknown>;
   if (kind === "text" && typeof text === "string") {
     return text.length <= MAX_INTERACTION_TEXT ? { kind, text } : undefined;
   }
-  if (
-    kind === "portal" &&
-    typeof world === "string" &&
-    isCoord(x) &&
-    isCoord(y)
-  ) {
-    return isPortalTarget(from, world) ? { kind, world, x, y } : undefined;
+  if (kind === "portal" && typeof world === "string") {
+    return isPortalTarget(from, world) ? { kind, world } : undefined;
   }
   return undefined;
 }
@@ -283,7 +278,7 @@ export class GameServer {
       case "setAvatar":
         return this.setAvatar(client, message.pixels);
       case "enterWorld":
-        return this.travel(client, message.world, null);
+        return this.travel(client, message.world, false);
       case "worldMenu":
         return this.sendWorldMenu(client);
       case "createWorld":
@@ -545,7 +540,7 @@ export class GameServer {
       world: this.worldInfo(world, access),
       arrival,
       tiles: this.store.listTiles(world.id),
-      library: this.store.listLibrary(world.id, user.id),
+      library: this.store.listLibrary(this.libraryOf(room), user.id),
       items: this.store.listItems(world.id),
       placedItems: this.store.listPlacedItems(world.id),
       inventory: this.store.getInventory(user.id, world.id),
@@ -635,14 +630,10 @@ export class GameServer {
   }
 
   /**
-   * Takes a player to another world: through a portal to a cell, from the
-   * menu to where they were last. Unwalkable cells take them to the origin.
+   * Takes a player to another world: through a portal to its origin, from the
+   * menu to where they were last.
    */
-  private travel(
-    client: Client,
-    name: unknown,
-    at: { x: number; y: number } | null,
-  ) {
+  private travel(client: Client, name: unknown, toOrigin: boolean) {
     const world = isWorldName(name) ? this.store.findWorld(name) : undefined;
     if (!world) {
       send(client, { t: "error", error: "unknownWorld" });
@@ -653,15 +644,13 @@ export class GameServer {
       send(client, { t: "error", error: "noAccess" });
       return;
     }
-    const target =
-      at && this.store.solidAt(world.id, at.x, at.y) === false ? at : null;
     const from = client.room!.world.name;
     this.leave(client);
     this.enter(
       client,
       world,
       access,
-      at ? (target ?? ORIGIN) : null,
+      toOrigin ? ORIGIN : null,
       sameFamily(from, world.name) ? "subworld" : "overworld",
     );
   }
@@ -679,7 +668,7 @@ export class GameServer {
     const id = this.store.createWorld(name, size, client.user!.id);
     addOrigin(this.store, id, size);
     console.log(`[game] ${client.user!.name} created ${name}`);
-    this.travel(client, name, null);
+    this.travel(client, name, false);
   }
 
   /** In the overworld the player is in, with its tile size. */
@@ -701,7 +690,7 @@ export class GameServer {
     const id = this.store.createWorld(name, over.tile_size, null);
     addOrigin(this.store, id, over.tile_size);
     console.log(`[game] ${client.user!.name} created ${name}`);
-    this.travel(client, name, null);
+    this.travel(client, name, false);
   }
 
   private setWorldAccess(
@@ -924,10 +913,9 @@ export class GameServer {
     if (!target) return;
     if (target.use === "item") return this.useItem(client, target);
     if (target.interaction.kind === "portal") {
-      const { world, x, y } = target.interaction;
-      if (isPortalTarget(room.world.name, world)) {
-        this.travel(client, world, { x, y });
-      }
+      const { world } = target.interaction;
+      if (isPortalTarget(room.world.name, world))
+        this.travel(client, world, true);
       return;
     }
     const text = target.interaction.text.trim() || "...";
@@ -1055,32 +1043,47 @@ export class GameServer {
       send(client, { t: "error", error: "invalidLibraryTile" });
       return;
     }
+    const library = this.libraryOf(room);
     const item = this.store.saveLibraryItem(
-      room.world.id,
+      library,
       name,
       content,
       client.user!.id,
       Number.isInteger(message.replaces) ? message.replaces : null,
     );
     // Saving counts as using, so the tile comes first for this player.
-    this.store.useLibraryItem(room.world.id, item.id, client.user!.id);
-    room.broadcast({ t: "librarySaved", item, by: client.user!.id });
+    this.store.useLibraryItem(library, item.id, client.user!.id);
+    this.broadcastFamily(room, {
+      t: "librarySaved",
+      item,
+      by: client.user!.id,
+    });
   }
 
   private libraryUse(client: Client, id: unknown) {
     if (!Number.isInteger(id)) return;
-    this.store.useLibraryItem(
-      client.room!.world.id,
-      id as number,
-      client.user!.id,
-    );
+    const library = this.libraryOf(client.room!);
+    this.store.useLibraryItem(library, id as number, client.user!.id);
   }
 
   private libraryDelete(client: Client, id: unknown) {
     const room = client.room!;
     if (!Number.isInteger(id)) return;
-    if (this.store.deleteLibraryItem(room.world.id, id as number)) {
-      room.broadcast({ t: "libraryDeleted", id: id as number });
+    if (this.store.deleteLibraryItem(this.libraryOf(room), id as number)) {
+      this.broadcastFamily(room, { t: "libraryDeleted", id: id as number });
+    }
+  }
+
+  /** The library belongs to the overworld: its subworlds share it. */
+  private libraryOf(room: Room): number {
+    return this.overworldRow(room.world)?.id ?? room.world.id;
+  }
+
+  /** To everyone in the room's overworld and its subworlds. */
+  private broadcastFamily(room: Room, message: ServerMessage) {
+    const over = overworldOf(room.world.name);
+    for (const other of this.rooms.values()) {
+      if (overworldOf(other.world.name) === over) other.broadcast(message);
     }
   }
 

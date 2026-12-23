@@ -46,11 +46,10 @@ export const AVATAR_SIZE = 32;
 
 /**
  * What happens when a player interacts with a tile: a text for everyone, or a
- * portal that takes them to a cell of another world, see isPortalTarget.
+ * portal that takes them to the origin of another world, see isPortalTarget.
  */
 export type Interaction =
-  | { kind: "text"; text: string }
-  | { kind: "portal"; world: string; x: number; y: number };
+  { kind: "text"; text: string } | { kind: "portal"; world: string };
 
 export interface WorldInfo {
   name: string;

@@ -117,7 +117,8 @@ docker compose exec app npm run add-user -- <name> <password>
 ```
 
 **Block or delete a player.** Both work while the game is running and log the
-player out within 30 seconds. Their tiles stay. A deleted player can sign up
+player out within 30 seconds. Their tiles stay. The worlds of a deleted player go to
+the first player. A deleted player can sign up
 again, a blocked one can't:
 
 ```sh
@@ -165,9 +166,10 @@ makes it public, and "Everyone can" decides whether everyone may only play or al
 build. Under Access the owner and admins give players rights, admin, builder, player or
 blocked, which count in all subworlds too; only the owner makes admins. `world1` is
 public, everyone can build there, and it belongs to the first player. A subworld, such
-as `castle.dungeon` in `castle`, is created from its overworld's menu. A tile can be a
-portal (in the tile editor, "When used"): with `F` it takes players to a cell of another
-world or of a subworld of the same one. Travelling between overworlds pixelates the
+as `castle.dungeon` in `castle`, is created from its overworld's menu; it has the same
+tile size and shares the overworld's tile library. A tile can be a portal (in the tile
+editor, "When used"): with `F` it takes players to the origin of another world or of a
+subworld of the same one. Travelling between overworlds pixelates the
 screen, within one an iris closes and opens.
 
 **Menu:** your round profile picture at the top right opens the main menu. There you

@@ -271,6 +271,13 @@ export class Store {
       "TEXT NOT NULL DEFAULT 'player'",
     );
     this.addMissingColumn("worlds", "created_at", "INTEGER");
+    // Subworlds share their overworld's library.
+    this.db.exec(`
+      UPDATE library SET world_id = (
+        SELECT o.id FROM worlds s JOIN worlds o
+          ON s.name LIKE o.name || '.%' AND o.name NOT LIKE '%.%'
+        WHERE s.id = library.world_id)
+      WHERE world_id IN (SELECT id FROM worlds WHERE name LIKE '%.%')`);
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS users_google_id ON users (google_id)",
     );
@@ -385,9 +392,24 @@ export class Store {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
   }
 
-  /** Sessions and positions go too; tiles stay, without a link to the player. */
-  deleteUser(userId: number) {
-    this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  /**
+   * Sessions, positions and rights go too; tiles stay, without a link to the
+   * player. Their worlds go to `heir`, or have no owner without one.
+   */
+  deleteUser(userId: number, heir: number | null) {
+    this.db.exec("BEGIN");
+    try {
+      if (heir !== null && heir !== userId) {
+        this.db
+          .prepare("UPDATE worlds SET owner_id = ? WHERE owner_id = ?")
+          .run(heir, userId);
+      }
+      this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   createSession(token: string, userId: number) {
