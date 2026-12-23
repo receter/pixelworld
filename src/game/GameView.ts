@@ -526,14 +526,33 @@ export class GameView {
     }
 
     const walkers = this.placeWalkers(now, ox, oy);
-    for (const { walker, frame, sx, sy } of walkers) {
-      drawCharacter(scene, walker.dir, frame, sx, sy);
-    }
-
     const hidden = this.hiddenTops();
-    for (const { x, y, top } of visible) {
-      if (!top || hidden.has(tileKey(x, y))) continue;
-      scene.drawImage(top.canvas, ox + x * ts, oy + y * ts);
+    const tops = visible.filter(
+      ({ x, y, top }) => top && !hidden.has(tileKey(x, y)),
+    );
+    // Top layers that stand somewhere are drawn in order with the characters,
+    // by their foot line and the characters' feet: the ones in front cover the
+    // others. Roofs come after all of them.
+    const standing = [
+      ...walkers.map((placed) => ({ placed, at: placed.sy + FEET.y })),
+      ...tops
+        .filter((tile) => tile.footLine !== null)
+        .map((tile) => ({ tile, at: oy + tile.y * ts + tile.footLine! })),
+    ].sort(
+      (a, b) => a.at - b.at || ("tile" in a ? -1 : 0) - ("tile" in b ? -1 : 0),
+    );
+    for (const entry of standing) {
+      if ("tile" in entry) {
+        const { x, y, top } = entry.tile;
+        scene.drawImage(top!.canvas, ox + x * ts, oy + y * ts);
+      } else {
+        const { walker, frame, sx, sy } = entry.placed;
+        drawCharacter(scene, walker.dir, frame, sx, sy);
+      }
+    }
+    for (const { x, y, top, footLine } of tops) {
+      if (footLine === null)
+        scene.drawImage(top!.canvas, ox + x * ts, oy + y * ts);
     }
     for (const placed of walkers) {
       this.drawCoveredOutline(placed, hidden, ox, oy, ts);
@@ -582,7 +601,7 @@ export class GameView {
 
   /**
    * The cells whose top layer isn't drawn: what hiddenRoof returns for the
-   * player and, while painting a bottom layer, for that cell. That cell's own
+   * player and, while painting a bottom layer or hitbox, for that cell. Its own
    * top layer is always in the way.
    */
   private hiddenTops(): Set<string> {
@@ -591,7 +610,7 @@ export class GameView {
     const cells: Cell[] = [];
     // While painting a roof it has to be visible, even from inside the house.
     if (me && !(selected && layer === "top")) cells.push(cellAt(me, tileSize));
-    const painted = layer === "bottom" ? selected : null;
+    const painted = layer !== "top" ? selected : null;
     if (painted) cells.push(painted);
 
     const key = [tilesVersion, ...cells.map((c) => tileKey(c.x, c.y))].join(
@@ -616,6 +635,7 @@ export class GameView {
     const { client, mask, scene } = this;
     const left = sx - ox;
     const top = sy - oy;
+    const feet = top + FEET.y;
     mask.clearRect(0, 0, FRAME_SIZE, FRAME_SIZE);
     let covered = false;
     const lastX = Math.floor((left + FRAME_SIZE - 1) / ts);
@@ -624,6 +644,8 @@ export class GameView {
       for (let x = Math.floor(left / ts); x <= lastX; x++) {
         const tile = client.getTile(x, y);
         if (!tile?.top || hidden.has(tileKey(x, y))) continue;
+        // Drawn behind the character, so it doesn't cover it.
+        if (tile.footLine !== null && feet >= y * ts + tile.footLine) continue;
         mask.drawImage(tile.top.canvas, x * ts - left, y * ts - top);
         covered = true;
       }

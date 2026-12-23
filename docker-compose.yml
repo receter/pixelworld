@@ -2,7 +2,10 @@ name: pixelworld-prod
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      secrets:
+        - fontawesome
     ports:
       # Only reachable from the server itself; nginx adds HTTPS in front of it.
       - "127.0.0.1:4001:4001"
@@ -16,6 +19,11 @@ services:
     volumes:
       - data:/app/data
     restart: unless-stopped
+
+secrets:
+  # Only used while building, see the Dockerfile.
+  fontawesome:
+    environment: FONTAWESOME_NPM_AUTH_TOKEN
 
 volumes:
   # The SQLite database: worlds, tiles, library and players.

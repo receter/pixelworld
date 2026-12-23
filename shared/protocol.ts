@@ -39,6 +39,8 @@ export const PLAYER_NAME_PATTERN = /^[A-Za-z0-9_-]{3,16}$/;
 export const MAX_ITEM_NAME = 40;
 
 export const MAX_INTERACTION_TEXT = 160;
+/** A profile picture is this many pixels wide and high; only a circle shows. */
+export const AVATAR_SIZE = 32;
 
 /** What happens when a player interacts with a tile. More kinds can follow. */
 export type Interaction = { kind: "text"; text: string };
@@ -146,6 +148,8 @@ export type ClientMessage =
   /** Add that Google account to the player who is logged in. */
   | { t: "connectGoogle" }
   | { t: "logout" }
+  /** The own profile picture, AVATAR_SIZE² opaque RGBA pixels in base64. */
+  | { t: "setAvatar"; pixels: string }
   /** Sent several times per second, and whenever the direction changes. */
   | { t: "move"; x: number; y: number; dir: Dir }
   | { t: "face"; dir: Dir }
@@ -205,6 +209,7 @@ export type ErrorCode =
   | "originFixed"
   | "invalidLibraryTile"
   | "invalidItem"
+  | "invalidAvatar"
   | "cellOccupied";
 
 export type ServerMessage =
@@ -219,6 +224,12 @@ export type ServerMessage =
       you: PlayerState;
       /** Whether this player can log in with Google. */
       hasGoogle: boolean;
+      /** And with a password: not if they signed up with Google. */
+      hasPassword: boolean;
+      /** When the player was created, in ms. */
+      since: number;
+      /** The profile picture, null until they draw one. */
+      avatar: string | null;
       world: WorldInfo;
       tiles: TileData[];
       /** The tiles this player used last come first. */

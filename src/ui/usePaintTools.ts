@@ -1,14 +1,20 @@
 import { useEffect, useState } from "react";
 
-import { darkenColor, eraseColor, lightenColor } from "../game/paint.ts";
+import {
+  type BrushShape,
+  darkenColor,
+  eraseColor,
+  lightenColor,
+} from "../game/paint.ts";
 import { hexToRgb, type Rgba, rgbToHex, TRANSPARENT } from "../game/pixels.ts";
 
 const COLOR_KEY = "pixelworld.color";
 const RECENT_KEY = "pixelworld.recentColors";
 const STRENGTHS_KEY = "pixelworld.strengths";
+const BRUSHES_KEY = "pixelworld.brushes";
 
 export type Tool =
-  "pencil" | "eraser" | "fill" | "darken" | "lighten" | "picker";
+  "pencil" | "eraser" | "fill" | "darken" | "lighten" | "picker" | "select";
 
 /** The keys are next to each other for tools that belong together. */
 export const TOOLS: { id: Tool; key: string }[] = [
@@ -18,6 +24,7 @@ export const TOOLS: { id: Tool; key: string }[] = [
   { id: "darken", key: "K" },
   { id: "lighten", key: "L" },
   { id: "picker", key: "I" },
+  { id: "select", key: "M" },
 ];
 
 /** Tools that change the color that is there. They have a strength instead. */
@@ -38,6 +45,37 @@ const DEFAULT_STRENGTHS: Record<StrengthTool, number> = {
 const isStrengthTool = (tool: Tool): tool is StrengthTool =>
   tool in STRENGTH_TOOLS;
 
+/** Tools that paint with a brush of a chosen size and shape. */
+const BRUSH_TOOLS = ["pencil", "eraser", "darken", "lighten"] as const;
+export type BrushTool = (typeof BRUSH_TOOLS)[number];
+
+export const BRUSH_SHAPES: BrushShape[] = ["round", "square"];
+/** In pixels. */
+export const MAX_BRUSH = 16;
+
+export interface Brush {
+  size: number;
+  shape: BrushShape;
+}
+const DEFAULT_BRUSH: Brush = { size: 1, shape: "round" };
+
+const isBrushTool = (tool: Tool): tool is BrushTool =>
+  (BRUSH_TOOLS as readonly Tool[]).includes(tool);
+
+/** Each tool has its own brush. Anything saved that isn't one is left out. */
+function readBrushes(): Record<BrushTool, Brush> {
+  const saved = readJson<Record<string, unknown>>(BRUSHES_KEY, {});
+  const brushes = {} as Record<BrushTool, Brush>;
+  for (const tool of BRUSH_TOOLS) {
+    const brush = saved[tool];
+    brushes[tool] =
+      typeof brush === "object" && brush !== null
+        ? { ...DEFAULT_BRUSH, ...brush }
+        : DEFAULT_BRUSH;
+  }
+  return brushes;
+}
+
 function readJson<T>(key: string, fallback: T): T {
   try {
     return (JSON.parse(localStorage.getItem(key) ?? "null") as T) ?? fallback;
@@ -48,17 +86,27 @@ function readJson<T>(key: string, fallback: T): T {
 
 /**
  * What is painted: a picture without holes, one that can be (partly)
- * transparent, or a mask, where pixels are only on or off.
+ * transparent, or a mask, where pixels are only on or off. Only the eraser
+ * makes pixels transparent, so a picture without holes has all tools but it.
+ * On a mask, the pencil turns pixels on and the eraser turns them off.
  */
 export type PaintMode = "opaque" | "transparent" | "mask";
 
 const MODE_TOOLS: Record<PaintMode, Tool[]> = {
-  opaque: ["pencil", "fill", "darken", "lighten", "picker"],
-  transparent: ["pencil", "eraser", "fill", "picker"],
-  mask: ["pencil", "fill"],
+  opaque: ["pencil", "fill", "darken", "lighten", "picker", "select"],
+  transparent: [
+    "pencil",
+    "eraser",
+    "fill",
+    "darken",
+    "lighten",
+    "picker",
+    "select",
+  ],
+  mask: ["pencil", "eraser"],
 };
 
-/** The chosen tool and color. A mask is painted in `maskColor` or cleared. */
+/** The chosen tool and color. A mask is painted in `maskColor`. */
 export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
   const [chosenTool, setTool] = useState<Tool>("pencil");
   const [color, setColor] = useState(() => readJson(COLOR_KEY, "#6abe30"));
@@ -69,22 +117,33 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
     ...DEFAULT_STRENGTHS,
     ...readJson(STRENGTHS_KEY, {}),
   }));
-  const [maskOn, setMaskOn] = useState(true);
+  const [brushes, setBrushes] = useState(readBrushes);
 
   useEffect(() => {
     localStorage.setItem(COLOR_KEY, JSON.stringify(color));
     localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
     localStorage.setItem(STRENGTHS_KEY, JSON.stringify(strengths));
-  }, [color, recent, strengths]);
+    localStorage.setItem(BRUSHES_KEY, JSON.stringify(brushes));
+  }, [color, recent, strengths, brushes]);
 
   const tools = TOOLS.filter(({ id }) => MODE_TOOLS[mode].includes(id));
   const tool = tools.some(({ id }) => id === chosenTool)
     ? chosenTool
     : "pencil";
-  const strengthTool = isStrengthTool(tool) ? tool : null;
+  // Mask pixels are on or off, so the eraser has no strength there.
+  const strengthTool = mode !== "mask" && isStrengthTool(tool) ? tool : null;
   const strength = strengthTool && strengths[strengthTool];
+  const brushTool = isBrushTool(tool) ? tool : null;
+  const brush = brushTool ? brushes[brushTool] : DEFAULT_BRUSH;
+  const changeBrush = (changes: Partial<Brush>) => {
+    if (!brushTool) return;
+    setBrushes((all) => ({
+      ...all,
+      [brushTool]: { ...all[brushTool], ...changes },
+    }));
+  };
   let paint: Rgba = [...hexToRgb(color), 255];
-  if (mode === "mask") paint = maskOn ? maskColor : TRANSPARENT;
+  if (mode === "mask") paint = tool === "eraser" ? TRANSPARENT : maskColor;
 
   return {
     mode,
@@ -100,8 +159,16 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
       if (!strengthTool) return;
       setStrengths((all) => ({ ...all, [strengthTool]: percent }));
     },
-    maskOn,
-    setMaskOn,
+    /** The current tool if it paints with a brush of a chosen size and shape. */
+    brushTool,
+    /** What a stroke changes; one pixel for tools without a brush. */
+    brush,
+    setBrushSize(size: number) {
+      changeBrush({ size: Math.min(MAX_BRUSH, Math.max(1, size)) });
+    },
+    setBrushShape(shape: BrushShape) {
+      changeBrush({ shape });
+    },
     /** What filling puts on a pixel. */
     paint,
     /** What a stroke of the current tool makes of a pixel. */
@@ -111,7 +178,7 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
     },
     chooseColor(hex: string) {
       setColor(hex);
-      if (tool === "picker") setTool("pencil");
+      if (tool === "picker" || tool === "select") setTool("pencil");
     },
     /** Takes over a color from the canvas. */
     pickColor(picked: Rgba) {

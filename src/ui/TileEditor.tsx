@@ -13,11 +13,13 @@ import {
 import {
   type Cell,
   decodeTop,
+  type EditLayer,
   type GameClient,
   type TileContent,
 } from "../game/GameClient.ts";
 import {
   BLOCKED_COLOR,
+  footLine,
   hitboxToPixels,
   pixelsToHitbox,
 } from "../game/hitbox.ts";
@@ -25,10 +27,12 @@ import { colorAt, type Pixels, type Point } from "../game/paint.ts";
 import {
   blankPixels,
   decodePixels,
+  encodePixels,
   pixelsToCanvas,
   type Rgba,
   TRANSPARENT,
 } from "../game/pixels.ts";
+import { LayerSelect } from "./LayerSelect.tsx";
 import { PaintCanvas } from "./PaintCanvas.tsx";
 import panel from "./SidePanel.module.css";
 import { SidePanel } from "./SidePanel.tsx";
@@ -39,13 +43,33 @@ import ui from "./ui.module.css";
 import { useArmed } from "./useArmed.ts";
 import { useCellSize } from "./useCellSize.ts";
 import { useHistory } from "./useHistory.ts";
-import { type PaintTools, usePaintTools } from "./usePaintTools.ts";
+import { usePaintTools } from "./usePaintTools.ts";
 
-const LAYERS: Layer[] = ["bottom", "top"];
 /** How strong a layer is drawn while painting something else above it. */
 const DIMMED = 0.4;
 
+type BasedOn = Record<Layer, number | null>;
+
 // Helpers
+
+/** Whether the layer looks exactly as using the library tile makes it. */
+function matchesLibraryTile(
+  content: TileContent,
+  item: LibraryItem,
+  origin: boolean,
+): boolean {
+  if (!content) return false;
+  if (item.layer === "top") {
+    return !!content.top && encodePixels(content.top.pixels) === item.pixels;
+  }
+  const walkable = origin || item.walkable;
+  const hitbox = walkable ? null : item.hitbox;
+  return (
+    encodePixels(content.pixels) === item.pixels &&
+    content.walkable === walkable &&
+    (content.hitbox && encodePixels(content.hitbox)) === hitbox
+  );
+}
 
 /**
  * Fills the canvas with the cell and its neighbors, the cell starting at
@@ -56,7 +80,7 @@ function drawSurroundings(
   client: GameClient,
   cell: Cell,
   offset: number,
-  view: Layer | "hitbox",
+  view: EditLayer,
 ) {
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -89,7 +113,7 @@ interface Props {
   tilesVersion: number;
   selectedChanges: number;
   library: LibraryItem[];
-  layer: Layer;
+  layer: EditLayer;
   newTopHides: boolean;
 }
 
@@ -106,38 +130,58 @@ export function TileEditor({
   const origin = isOrigin(cell.x, cell.y);
   // The world is the only copy of the tile; there is no separate draft.
   const tile = client.getTile(cell.x, cell.y);
+  // The origin and empty cells have no hitbox to paint.
+  const hitboxOff = origin ? "origin" : !tile ? "empty" : null;
+  const view: EditLayer = layer === "hitbox" && hitboxOff ? "bottom" : layer;
+  /** The hitbox belongs to the bottom layer, also in the library. */
+  const pictureLayer: Layer = view === "top" ? "top" : "bottom";
   // An empty cell isn't walkable, but usually should be once it is painted.
-  const [newTileWalkable, setNewTileWalkable] = useState(true);
-  const walkable = origin || (tile?.walkable ?? newTileWalkable);
+  const walkable = origin || (tile?.walkable ?? true);
   const blocksPartly = !walkable && !!tile?.hitbox;
   const interaction = tile?.interaction ?? null;
   const item = client.getItemAt(cell.x, cell.y);
   const hideWhenUnder = tile?.top?.hideWhenUnder ?? newTopHides;
   const { formatMessage: t } = useIntl();
-  /** The hitbox belongs to the bottom layer and is painted in its place. */
-  const [paintingHitbox, setPaintingHitbox] = useState(false);
   const tools = usePaintTools(
-    paintingHitbox ? "mask" : layer === "top" ? "transparent" : "opaque",
+    view === "hitbox" ? "mask" : view === "top" ? "transparent" : "opaque",
     BLOCKED_COLOR,
   );
   const [libraryName, setLibraryName] = useState("");
-  /** The library tile clicked last. Of several with one name, saving takes it. */
-  const [loadedId, setLoadedId] = useState<number | null>(null);
+  /**
+   * The library tile each layer was last painted with, which can be updated
+   * with the changes made since. Undo steps bring it back too.
+   */
+  const [basedOn, setBasedOn] = useState<BasedOn>({ bottom: null, top: null });
+  /** A name just saved under, to base the layer on once the server has it. */
+  const [savedName, setSavedName] = useState<string | null>(null);
+  /** A library tile that replaced what was painted, which undo brings back. */
+  const [replacedBy, setReplacedBy] = useState<number | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useArmed(6000);
+  const [confirmUpdate, setConfirmUpdate] = useArmed(6000);
   const [confirmRemove, setConfirmRemove] = useArmed();
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
 
-  // The tile can disappear, by undoing or because of someone else.
-  if (paintingHitbox && !tile) setPaintingHitbox(false);
-
-  const libraryItems = library.filter((item) => item.layer === layer);
+  const libraryItems = library.filter((item) => item.layer === pictureLayer);
   const sameName = libraryItems.filter(
     ({ name }) => name === libraryName.trim(),
   );
   const overwritten =
-    sameName.find(({ id }) => id === loadedId) ?? sameName.at(0);
-  const canSave = layer === "top" ? !!tile?.top : !!tile;
+    sameName.find(({ id }) => id === basedOn[pictureLayer]) ?? sameName.at(0);
+  const canSave = pictureLayer === "top" ? !!tile?.top : !!tile;
+  const matches = (item: LibraryItem) =>
+    matchesLibraryTile(tile ?? null, item, origin);
+  const saved = libraryItems.find(
+    (item) => item.name === savedName && matches(item),
+  );
+  if (saved) {
+    setSavedName(null);
+    if (basedOn[pictureLayer] !== saved.id) {
+      setBasedOn({ ...basedOn, [pictureLayer]: saved.id });
+    }
+  }
+  const base = libraryItems.find(({ id }) => id === basedOn[pictureLayer]);
+  const baseChanged = canSave && !!base && !matches(base);
 
   // Actions
 
@@ -146,9 +190,20 @@ export function TileEditor({
   const currentContent = (): TileContent =>
     client.getTile(cell.x, cell.y) ?? null;
   // Every edit goes straight into the world, so undo steps are whole cells.
-  const history = useHistory(currentContent, (content) =>
-    client.editTile(cell, content),
+  const history = useHistory(
+    () => ({ content: currentContent(), basedOn }),
+    (step) => {
+      client.editTile(cell, step.content);
+      setBasedOn(step.basedOn);
+    },
   );
+  // Until the tile changes again or that step is undone.
+  const replaced = libraryItems.find(({ id }) => id === replacedBy);
+  const showReplaced =
+    !!replaced &&
+    basedOn[pictureLayer] === replaced.id &&
+    matches(replaced) &&
+    history.canUndo;
   // Another player changed this tile: undoing would wipe out their work.
   if (selectedChanges !== seenChanges) {
     setSeenChanges(selectedChanges);
@@ -165,8 +220,8 @@ export function TileEditor({
     };
   const currentPixels = () => {
     const content = contentOrNew();
-    if (paintingHitbox) return hitboxToPixels(content, tileSize);
-    if (layer === "bottom") return content.pixels;
+    if (view === "hitbox") return hitboxToPixels(content, tileSize);
+    if (view === "bottom") return content.pixels;
     return content.top?.pixels ?? blankPixels(tileSize, TRANSPARENT);
   };
 
@@ -182,7 +237,6 @@ export function TileEditor({
 
   const changeWalkable = (next: boolean) => {
     if (tile) change({ walkable: next, hitbox: null });
-    else setNewTileWalkable(next);
   };
 
   const changeInteraction = (next: Interaction | null, undoStep = true) => {
@@ -210,6 +264,15 @@ export function TileEditor({
   // Changes only the layer the library tile holds. The interaction stays: it
   // belongs to the place, not to how it looks.
   const loadLibraryTile = (item: LibraryItem) => {
+    // Painted work is replaced, not a layer just as some library tile left it.
+    const before = currentContent();
+    const previous = library.find(({ id }) => id === basedOn[item.layer]);
+    const painted = item.layer === "top" ? !!before?.top : !!before;
+    const replacesWork =
+      painted &&
+      !matchesLibraryTile(before, item, origin) &&
+      !(previous && matchesLibraryTile(before, previous, origin));
+    setReplacedBy(replacesWork ? item.id : null);
     if (item.layer === "top") {
       change({ top: decodeTop(item) });
     } else {
@@ -221,8 +284,19 @@ export function TileEditor({
       });
     }
     client.useLibraryTile(item.id);
-    setLoadedId(item.id);
-    changeLibraryName(item.name);
+    setBasedOn({ ...basedOn, [item.layer]: item.id });
+    setConfirmUpdate(false);
+  };
+
+  /** Saves the changes into the library tile this layer is based on. */
+  const updateBase = () => {
+    if (!base || !baseChanged) return;
+    if (!confirmUpdate) {
+      setConfirmUpdate(true);
+      return;
+    }
+    client.saveToLibrary(base.name, pictureLayer, contentOrNew(), base.id);
+    setConfirmUpdate(false);
   };
 
   const changeLibraryName = (name: string) => {
@@ -238,15 +312,21 @@ export function TileEditor({
       setConfirmOverwrite(true);
       return;
     }
-    client.saveToLibrary(name, layer, contentOrNew(), overwritten?.id ?? null);
+    client.saveToLibrary(
+      name,
+      pictureLayer,
+      contentOrNew(),
+      overwritten?.id ?? null,
+    );
+    setSavedName(name);
     changeLibraryName("");
   };
 
   // Painting
 
   const paint = (pixels: Pixels, undoStep: boolean) => {
-    if (paintingHitbox) return change(pixelsToHitbox(pixels), undoStep);
-    if (layer === "bottom") return change({ pixels }, undoStep);
+    if (view === "hitbox") return change(pixelsToHitbox(pixels), undoStep);
+    if (view === "bottom") return change({ pixels }, undoStep);
     const hideWhenUnder = currentContent()?.top?.hideWhenUnder ?? newTopHides;
     change({ top: { pixels, hideWhenUnder } }, undoStep);
   };
@@ -258,7 +338,7 @@ export function TileEditor({
     const source = client.getTile(cell.x + dx, cell.y + dy);
     if (!source) return [0, 0, 0, 255];
     const inSource = { x: x - dx * tileSize, y: y - dy * tileSize };
-    if (layer === "top" && source.top) {
+    if (view === "top" && source.top) {
       const color = colorAt(source.top.pixels, inSource);
       if (color[3] > 0) return color;
     }
@@ -269,7 +349,8 @@ export function TileEditor({
 
   const coordinates = { x: String(cell.x), y: String(cell.y) };
   const gridPx = (tileSize + 2) * cellSize;
-  const view = paintingHitbox ? "hitbox" : layer;
+  /** Where players switch from behind the top layer to in front of it. */
+  const foot = view === "top" && tile ? footLine(tile, tileSize) : null;
 
   return (
     <SidePanel
@@ -284,52 +365,51 @@ export function TileEditor({
     >
       <div className={panel.body}>
         <div className={panel.canvasColumn} style={{ width: gridPx }}>
-          <div className={ui.toolbar} role="group">
-            {LAYERS.map((id) => (
-              <button
-                key={id}
-                className={`${ui.button} ${ui.tool} ${styles.layer}`}
-                aria-pressed={layer === id}
-                onClick={() => {
-                  if (id !== layer) changeLibraryName("");
-                  client.setLayer(id);
-                  setPaintingHitbox(false);
-                }}
-                title={t({ id: `editor.${id}LayerHint` })}
-              >
-                <FormattedMessage id={`editor.${id}Layer`} />
-              </button>
-            ))}
-          </div>
           <PaintCanvas
             tools={tools}
             tileSize={tileSize}
             cellSize={cellSize}
-            blank={layer === "top" ? !tile?.top : !tile}
+            blank={view === "top" ? !tile?.top : !tile}
             getPixels={currentPixels}
             onPaint={paint}
             colorAt={worldColorAt}
             draw={(ctx) => drawSurroundings(ctx, client, cell, 1, view)}
             version={`${tilesVersion} ${view}`}
+            target={view}
+            guide={foot}
             history={history}
           />
           <p className={panel.hint}>
-            {paintingHitbox ? (
+            {view === "hitbox" ? (
               <FormattedMessage id="editor.hitboxHint" values={HITBOX} />
             ) : (
               <FormattedMessage id="editor.pickHint" />
             )}
           </p>
+          {view === "top" && (
+            <p className={panel.hint}>
+              <FormattedMessage
+                id={foot === null ? "editor.topAlways" : "editor.topStanding"}
+              />
+            </p>
+          )}
         </div>
 
         <div className={panel.side}>
-          {paintingHitbox ? (
-            <HitboxOptions tools={tools} />
-          ) : (
-            <ToolOptions tools={tools} />
-          )}
+          {view !== "hitbox" && <ToolOptions tools={tools} />}
 
-          {layer === "top" ? (
+          <LayerSelect
+            layer={view}
+            hitboxOff={hitboxOff}
+            onChange={(id) => {
+              const next = id === "top" ? "top" : "bottom";
+              if (next !== pictureLayer) changeLibraryName("");
+              setSavedName(null);
+              client.setLayer(id);
+            }}
+          />
+
+          {view === "top" && (
             <section className={panel.section}>
               <label
                 className={panel.toggle}
@@ -359,107 +439,89 @@ export function TileEditor({
                 <FormattedMessage id="editor.removeTop" />
               </button>
             </section>
-          ) : (
-            <>
-              <section className={panel.section}>
-                <label className={panel.toggle}>
-                  <input
-                    ref={(input) => {
-                      if (input) input.indeterminate = blocksPartly;
-                    }}
-                    type="checkbox"
-                    checked={walkable}
-                    disabled={origin}
-                    onChange={(e) => changeWalkable(e.target.checked)}
-                  />
-                  <span>
-                    <strong>
-                      <FormattedMessage id="editor.walkable" />
-                    </strong>
-                    <small>
-                      <FormattedMessage
-                        id={
-                          origin
-                            ? "editor.walkableOrigin"
-                            : !tile
-                              ? "editor.walkableEmpty"
-                              : walkable
-                                ? "editor.walkableOn"
-                                : blocksPartly
-                                  ? "editor.walkablePartly"
-                                  : "editor.walkableOff"
-                        }
-                      />
-                    </small>
-                  </span>
-                </label>
-                <button
-                  className={`${ui.button} ${ui.tool}`}
-                  aria-pressed={paintingHitbox}
-                  disabled={origin || !tile}
-                  onClick={() => setPaintingHitbox(!paintingHitbox)}
-                  title={t({ id: "editor.editHitboxHint" })}
-                >
-                  <FormattedMessage
-                    id={
-                      paintingHitbox ? "editor.hitboxDone" : "editor.editHitbox"
-                    }
-                  />
-                </button>
-              </section>
+          )}
 
-              {!paintingHitbox && (
-                <section className={panel.section}>
-                  <label className={panel.toggle}>
-                    <input
-                      type="checkbox"
-                      checked={interaction !== null}
-                      disabled={!tile}
-                      onChange={(e) =>
-                        changeInteraction(
-                          e.target.checked ? { kind: "text", text: "" } : null,
-                        )
+          {view === "hitbox" && (
+            <section className={panel.section}>
+              <label className={panel.toggle}>
+                <input
+                  ref={(input) => {
+                    if (input) input.indeterminate = blocksPartly;
+                  }}
+                  type="checkbox"
+                  checked={walkable}
+                  onChange={(e) => changeWalkable(e.target.checked)}
+                />
+                <span>
+                  <strong>
+                    <FormattedMessage id="editor.walkable" />
+                  </strong>
+                  <small>
+                    <FormattedMessage
+                      id={
+                        walkable
+                          ? "editor.walkableOn"
+                          : blocksPartly
+                            ? "editor.walkablePartly"
+                            : "editor.walkableOff"
                       }
                     />
-                    <span>
-                      <strong>
-                        <FormattedMessage id="editor.showsText" />
-                      </strong>
-                      <small>
-                        <FormattedMessage
-                          id={
-                            !tile
-                              ? "editor.paintFirst"
-                              : walkable
-                                ? "editor.showsTextStanding"
-                                : "editor.showsTextFacing"
-                          }
-                        />
-                      </small>
-                    </span>
-                  </label>
-                  {interaction && (
-                    <textarea
-                      className={`${ui.input} ${styles.interactionText}`}
-                      rows={3}
-                      maxLength={MAX_INTERACTION_TEXT}
-                      placeholder={t({ id: "editor.textPlaceholder" })}
-                      aria-label={t({ id: "editor.textLabel" })}
-                      value={interaction.text}
-                      onFocus={() => (typing.current = false)}
-                      onChange={(e) => {
-                        const next: Interaction = {
-                          kind: "text",
-                          text: e.target.value,
-                        };
-                        changeInteraction(next, !typing.current);
-                        typing.current = true;
-                      }}
+                  </small>
+                </span>
+              </label>
+            </section>
+          )}
+
+          {view === "bottom" && (
+            <section className={panel.section}>
+              <label className={panel.toggle}>
+                <input
+                  type="checkbox"
+                  checked={interaction !== null}
+                  disabled={!tile}
+                  onChange={(e) =>
+                    changeInteraction(
+                      e.target.checked ? { kind: "text", text: "" } : null,
+                    )
+                  }
+                />
+                <span>
+                  <strong>
+                    <FormattedMessage id="editor.showsText" />
+                  </strong>
+                  <small>
+                    <FormattedMessage
+                      id={
+                        !tile
+                          ? "editor.paintFirst"
+                          : walkable
+                            ? "editor.showsTextStanding"
+                            : "editor.showsTextFacing"
+                      }
                     />
-                  )}
-                </section>
+                  </small>
+                </span>
+              </label>
+              {interaction && (
+                <textarea
+                  className={`${ui.input} ${styles.interactionText}`}
+                  rows={3}
+                  maxLength={MAX_INTERACTION_TEXT}
+                  placeholder={t({ id: "editor.textPlaceholder" })}
+                  aria-label={t({ id: "editor.textLabel" })}
+                  value={interaction.text}
+                  onFocus={() => (typing.current = false)}
+                  onChange={(e) => {
+                    const next: Interaction = {
+                      kind: "text",
+                      text: e.target.value,
+                    };
+                    changeInteraction(next, !typing.current);
+                    typing.current = true;
+                  }}
+                />
               )}
-            </>
+            </section>
           )}
 
           {item && (
@@ -484,7 +546,7 @@ export function TileEditor({
 
       <section className={styles.library}>
         <h3 className={panel.heading}>
-          <FormattedMessage id={`editor.${layer}Library`} />{" "}
+          <FormattedMessage id={`editor.${pictureLayer}Library`} />{" "}
           <span className={panel.count}>{libraryItems.length}</span>
         </h3>
         {libraryItems.length === 0 ? (
@@ -497,11 +559,59 @@ export function TileEditor({
               <LibraryEntry
                 key={item.id}
                 item={item}
+                current={item.id === basedOn[pictureLayer]}
                 onUse={() => loadLibraryTile(item)}
                 onDelete={() => client.deleteFromLibrary(item.id)}
               />
             ))}
           </ul>
+        )}
+        {showReplaced && (
+          <div className={styles.libraryNote} role="status">
+            <span>
+              <FormattedMessage
+                id="editor.libraryReplaced"
+                values={{ name: replaced.name }}
+              />
+            </span>
+            <button
+              className={`${ui.button} ${ui.tool}`}
+              onClick={history.undo}
+              title={t({ id: "editor.undoHint" })}
+            >
+              <FormattedMessage id="editor.undo" />
+            </button>
+          </div>
+        )}
+        {baseChanged && (
+          <div className={`${styles.libraryNote} ${styles.saveRow}`}>
+            <span className={styles.changedFrom}>
+              <FormattedMessage
+                id="editor.libraryChanged"
+                values={{ name: base.name }}
+              />
+            </span>
+            <button
+              className={`${ui.button} ${confirmUpdate ? ui.danger : ""}`}
+              onClick={updateBase}
+            >
+              <FormattedMessage
+                id={
+                  confirmUpdate
+                    ? "editor.libraryOverwrite"
+                    : "editor.libraryUpdate"
+                }
+              />
+            </button>
+            {confirmUpdate && (
+              <p className={styles.warning} role="alert">
+                <FormattedMessage
+                  id="editor.libraryUpdateHint"
+                  values={{ name: base.name }}
+                />
+              </p>
+            )}
+          </div>
         )}
         <form className={styles.saveRow} onSubmit={saveToLibrary}>
           <input
@@ -557,38 +667,15 @@ export function TileEditor({
   );
 }
 
-/** A hitbox has no colors: pixels block players or they don't. */
-function HitboxOptions({ tools }: { tools: PaintTools }) {
-  return (
-    <section className={panel.section}>
-      <h3 className={panel.heading}>
-        <FormattedMessage id="editor.hitbox" />
-      </h3>
-      <div className={styles.maskOptions} role="group">
-        {[true, false].map((on) => (
-          <button
-            key={String(on)}
-            className={`${ui.button} ${styles.maskOption}`}
-            aria-pressed={tools.maskOn === on}
-            onClick={() => tools.setMaskOn(on)}
-          >
-            <span className={on ? styles.blocked : styles.free} />
-            <FormattedMessage
-              id={on ? "editor.hitboxBlocked" : "editor.hitboxFree"}
-            />
-          </button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 function LibraryEntry({
   item,
+  current,
   onUse,
   onDelete,
 }: {
   item: LibraryItem;
+  /** The layer was painted with it. */
+  current: boolean;
   onUse: () => void;
   onDelete: () => void;
 }) {
@@ -606,7 +693,8 @@ function LibraryEntry({
   return (
     <li className={panel.entry}>
       <button
-        className={panel.entryUse}
+        className={`${panel.entryUse} ${current ? styles.current : ""}`}
+        aria-current={current}
         onClick={onUse}
         title={title.filter(Boolean).join(" · ")}
       >

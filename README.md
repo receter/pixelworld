@@ -11,6 +11,14 @@ shared tile library.
 Needs Node 24 (see `.nvmrc`). Node runs the server's TypeScript directly and
 provides the SQLite database, so there is nothing else to install.
 
+The editor's icons come from Font Awesome Pro. Before the first install, add
+the npm token of a Pro license to `~/.npmrc` (not to the project's `.npmrc`,
+which is public):
+
+```sh
+echo "//npm.fontawesome.com/:_authToken=<token>" >> ~/.npmrc
+```
+
 ```sh
 npm install
 npm run dev
@@ -65,7 +73,7 @@ development password is public, so the container won't start without your own.
 For Google sign-in, set the other variables too:
 
 ```sh
-cp .env.example .env     # then set FIRST_PLAYER_PASSWORD
+cp .env.example .env     # then set FIRST_PLAYER_PASSWORD and FONTAWESOME_NPM_AUTH_TOKEN
 docker compose up -d --build
 ```
 
@@ -150,36 +158,57 @@ them, and the one you face comes first. The text it shows is visible to everyone
 for a few seconds, or until the player who triggered it presses `Esc`. Mouse
 wheel or `+`/`-` zooms, `T` switches to edit mode.
 
+**Menu:** your round profile picture at the top right opens the main menu. There you
+draw the picture, with the same tools as a bottom layer (only the circle shows), see how
+you sign in, connect Google and log out.
+
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
 mouse wheel to zoom, `T` or `Esc` to go back to play mode. What players can't walk
 on is tinted red.
 
 **Tile editor:** everything you paint appears in the world right away, for
 everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
-pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. The bottom
-layer also has darken (`K`) and lighten (`L`) for shadows and light, the top layer an
-eraser (`E`). These three have a strength instead of a color, and change every pixel
-once per stroke. The one pixel border around the tile shows the neighbouring tiles,
+pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. Darken (`K`)
+and lighten (`L`) are for shadows and light; the top layer also has an eraser (`E`),
+because only it can be transparent. These three have a strength instead of a color,
+and change every pixel once per stroke. Pencil, eraser, darken and lighten each have
+their own brush, round or square and 1 to 16 pixels wide; `[` and `]` make it smaller and larger.
+Select (`M`) drags out a rectangle; `Ctrl+A` selects everything. Drag the selection to
+move it: on the top layer it leaves a hole, on the bottom layer, which can't have holes,
+the original stays. While something is selected, painting and filling started inside it
+stay inside, and started outside stay outside. `Delete` empties the selection on the top
+layer. `Ctrl+C` copies the selection, or the whole layer, to the clipboard as a picture
+with one pixel per pixel, and `Ctrl+V` pastes any picture: from the other layer, another
+tile, the item editor, another window or another app. A copy from pixelworld lands where
+it came from, any other picture covers the tile. Drag it into place and scale it under
+the canvas, then press Enter or click next to it. `Esc` cancels. The one pixel border around the tile shows the neighbouring tiles,
 each side dimmed until you point at it; colors can be picked from it too. Tick "Shows
 a text" to give the tile a text that players read with `F`; in edit mode these tiles
 have a "!" in their corner.
 
 **Top layer:** every tile can have a second layer that is drawn above players, such as
-a roof or a treetop. Erase with less than full strength to make it partly transparent.
+a roof or a treetop. Choose the layer to paint on the right, below the colors. Erase with less than full strength to make it partly transparent.
 It doesn't change where players can walk. A covered player still shows as an outline.
+On a tile with a hitbox, the top layer stands there like an object, such as a fence or a
+tree: players whose feet are below the bottom edge of the hitbox are drawn in front of
+it, the others behind it. The editor shows that line dashed on the top layer.
 With "Hide when player underneath", the layer disappears for a player standing under
 it, together with all the ones connected to it that have this set too. The same ones
-are out of the way while you paint the bottom layer of one of these tiles.
+are out of the way while you paint the bottom layer or the hitbox of one of these tiles.
 
-**Hitbox:** a tile that players can't walk on blocks them as a whole. With "Edit
-hitbox" on the bottom layer you can paint which parts of it do, for example only the
-trunk of a tree. The rest can be walked on if the player's feet fit, 12 × 8 pixels.
+**Hitbox:** the layer between the other two says where players bump into the tile. With
+the pencil you paint what blocks them, for example only the trunk of a tree, and the
+eraser frees it again. The rest can be walked on if the player's feet fit, 12 × 8
+pixels. "Players can walk here" frees or blocks the whole tile at once. The hitbox is
+saved with the bottom layer.
 
 **Library:** each layer has its own. Click a library tile to paint it into the cell
 you're editing; the ones you used last come first. The other layer stays as it is. On
-the bottom layer, the hitbox and whether players can walk there are saved too. Saving
-under a name that exists overwrites that library tile after a warning; tiles painted
-with it stay the same.
+the bottom layer, the hitbox and whether players can walk there are saved too. If that
+replaced something you painted, Undo brings it back. The library tile a layer was
+painted with has a gold border; once you change the layer, **Update** saves the changes
+into it. That, like saving under a name that exists, asks first and changes the library
+tile for everyone; tiles already painted with it stay the same.
 
 **Items:** the plus button in edit mode opens the item library. There you draw items,
 as large as a tile and see-through where you don't paint, and choose whether players

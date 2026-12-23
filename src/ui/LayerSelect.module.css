@@ -1,0 +1,96 @@
+.layers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.layers legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  border: 2px solid var(--line);
+  background: var(--panel-raised);
+  padding: 4px 6px 4px 10px;
+}
+
+.option:hover {
+  border-color: #5a5874;
+}
+
+.option:has(input:checked) {
+  border-color: var(--gold);
+}
+
+.option input {
+  flex: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--gold);
+}
+
+.name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.stack {
+  flex: none;
+  shape-rendering: crispEdges;
+}
+
+.planeOn {
+  fill: var(--gold);
+  fill-opacity: 0.85;
+  stroke: #000;
+  stroke-width: 1;
+}
+
+.planeOff {
+  fill: var(--ink);
+  fill-opacity: 0.08;
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.player {
+  fill: var(--ink);
+}
+
+.option:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.option:has(input:disabled):hover {
+  border-color: var(--line);
+}
+
+.blockOn {
+  fill: rgb(224 60 60);
+  stroke: #000;
+  stroke-width: 1;
+}
+
+.blockOff {
+  fill: rgb(224 60 60);
+  fill-opacity: 0.15;
+  stroke: var(--muted);
+  stroke-width: 1;
+}

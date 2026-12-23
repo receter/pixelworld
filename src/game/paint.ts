@@ -1,10 +1,16 @@
 import { type Rgba, TRANSPARENT } from "./pixels.ts";
 
 // Pure painting operations on square RGBA buffers. Each returns a new buffer.
-// Painting replaces pixels including their alpha; it never blends.
+// Painting replaces pixels including their alpha; only pasting blends.
 
 export type Pixels = Uint8ClampedArray<ArrayBuffer>;
 export type Point = { x: number; y: number };
+/** A rectangle of pixels, such as a selection. */
+export type Region = Point & { width: number; height: number };
+/** Which pixels may change, e.g. only those inside a selection. */
+export type Allowed = (x: number, y: number) => boolean;
+/** RGBA pixels of any size, such as something copied. */
+export type Picture = { pixels: Pixels; width: number; height: number };
 
 export const sizeOf = (pixels: Pixels) =>
   Math.round(Math.sqrt(pixels.length / 4));
@@ -53,17 +59,42 @@ export function lightenColor([r, g, b, a]: Rgba, strength: number): Rgba {
   return [lighten(r), lighten(g), lighten(b), a];
 }
 
+export type BrushShape = "round" | "square";
+
 /**
- * Changes the pixels on a 1px line (Bresenham), so fast strokes don't leave
- * gaps. Skips the ones in `done` and adds the others: within one stroke, every
- * pixel changes only once.
+ * The pixels a brush covers, relative to the pixel it is at. Even sizes reach
+ * one pixel further right and down.
+ */
+export function brushPixels(size: number, shape: BrushShape): Point[] {
+  const start = -Math.floor((size - 1) / 2);
+  const center = (size - 1) / 2;
+  // A bit inside the circle, so small round brushes look round: 3 is a plus.
+  const limit = Math.max(0, (size / 2) ** 2 - 0.5);
+  const points: Point[] = [];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const distance = (x - center) ** 2 + (y - center) ** 2;
+      if (shape === "square" || distance <= limit) {
+        points.push({ x: x + start, y: y + start });
+      }
+    }
+  }
+  return points;
+}
+
+/**
+ * Changes the pixels along a line (Bresenham) with a brush, so fast strokes
+ * don't leave gaps. Skips the ones in `done` and adds the others: within one
+ * stroke, every pixel changes only once.
  */
 export function drawLine(
   pixels: Pixels,
   from: Point,
   to: Point,
+  brush: Point[],
   change: (color: Rgba) => Rgba,
   done: Set<number>,
+  allowed?: Allowed,
 ): Pixels {
   const next = pixels.slice();
   const size = sizeOf(next);
@@ -73,13 +104,19 @@ export function drawLine(
   const sx = x < to.x ? 1 : -1;
   const sy = y < to.y ? 1 : -1;
   let err = dx + dy;
-  for (;;) {
-    const inside = x >= 0 && y >= 0 && x < size && y < size;
-    const index = y * size + x;
-    if (inside && !done.has(index)) {
+  const stamp = (cx: number, cy: number) => {
+    for (const offset of brush) {
+      const x = cx + offset.x;
+      const y = cy + offset.y;
+      const inside = x >= 0 && y >= 0 && x < size && y < size;
+      const index = y * size + x;
+      if (!inside || done.has(index) || (allowed && !allowed(x, y))) continue;
       done.add(index);
       setPixel(next, size, x, y, change(colorAt(next, { x, y })));
     }
+  };
+  for (;;) {
+    stamp(x, y);
     if (x === to.x && y === to.y) break;
     const e2 = 2 * err;
     if (e2 >= dy) {
@@ -95,7 +132,12 @@ export function drawLine(
 }
 
 /** Flood fills the 4-connected area of the same color as `start`. */
-export function floodFill(pixels: Pixels, start: Point, color: Rgba): Pixels {
+export function floodFill(
+  pixels: Pixels,
+  start: Point,
+  color: Rgba,
+  allowed?: Allowed,
+): Pixels {
   const size = sizeOf(pixels);
   const target = colorAt(pixels, start);
   if (sameColor(target, color)) return pixels;
@@ -105,6 +147,7 @@ export function floodFill(pixels: Pixels, start: Point, color: Rgba): Pixels {
   while (stack.length) {
     const { x, y } = stack.pop()!;
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
+    if (allowed && !allowed(x, y)) continue;
     if (!sameColor(colorAt(next, { x, y }), target)) continue;
     setPixel(next, size, x, y, color);
     stack.push(
@@ -115,4 +158,85 @@ export function floodFill(pixels: Pixels, start: Point, color: Rgba): Pixels {
     );
   }
   return next;
+}
+
+/** The pixels in a region, which has to be inside them. */
+export function cropPixels(pixels: Pixels, region: Region): Picture {
+  const size = sizeOf(pixels);
+  const { x, y, width, height } = region;
+  const cropped = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    const start = ((y + row) * size + x) * 4;
+    cropped.set(pixels.subarray(start, start + width * 4), row * width * 4);
+  }
+  return { pixels: cropped, width, height };
+}
+
+/**
+ * Puts a picture over the pixels with its top left at `at`, blended by how
+ * opaque it is, so its transparent parts leave what is there. What falls
+ * outside the pixels is left out.
+ */
+export function pastePicture(pixels: Pixels, picture: Picture, at: Point) {
+  const size = sizeOf(pixels);
+  const next = pixels.slice();
+  const { width, height } = picture;
+  for (let py = 0; py < height; py++) {
+    for (let px = 0; px < width; px++) {
+      const x = at.x + px;
+      const y = at.y + py;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const from = (py * width + px) * 4;
+      const to = (y * size + x) * 4;
+      const alpha = picture.pixels[from + 3] / 255;
+      if (alpha === 0) continue;
+      const below = (next[to + 3] / 255) * (1 - alpha);
+      const total = alpha + below;
+      for (let c = 0; c < 3; c++) {
+        next[to + c] =
+          (picture.pixels[from + c] * alpha + next[to + c] * below) / total;
+      }
+      next[to + 3] = total * 255;
+    }
+  }
+  return next;
+}
+
+/** Makes a region of the pixels transparent. */
+export function clearRegion(pixels: Pixels, region: Region): Pixels {
+  const size = sizeOf(pixels);
+  const next = pixels.slice();
+  for (let row = region.y; row < region.y + region.height; row++) {
+    const start = (row * size + region.x) * 4;
+    next.fill(0, start, start + region.width * 4);
+  }
+  return next;
+}
+
+/** The part of a region that is on a square of this size, or null. */
+export function clipRegion(region: Region, size: number): Region | null {
+  const x = Math.max(0, region.x);
+  const y = Math.max(0, region.y);
+  const width = Math.min(size, region.x + region.width) - x;
+  const height = Math.min(size, region.y + region.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+/** The region between two corners, both included. */
+export function regionBetween(a: Point, b: Point): Region {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(a.x - b.x) + 1,
+    height: Math.abs(a.y - b.y) + 1,
+  };
+}
+
+export function isInside({ x, y }: Point, region: Region) {
+  return (
+    x >= region.x &&
+    y >= region.y &&
+    x < region.x + region.width &&
+    y < region.y + region.height
+  );
 }

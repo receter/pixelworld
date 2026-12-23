@@ -7,6 +7,7 @@ import { Inventory } from "./ui/Inventory.tsx";
 import { ItemEditor } from "./ui/ItemEditor.tsx";
 import { ItemLibrary } from "./ui/ItemLibrary.tsx";
 import { LoginScreen } from "./ui/LoginScreen.tsx";
+import { MainMenu } from "./ui/MainMenu.tsx";
 import { SignupScreen } from "./ui/SignupScreen.tsx";
 import { TileEditor } from "./ui/TileEditor.tsx";
 
@@ -62,9 +63,10 @@ export default function App() {
           id={ui.itemView.id}
           tileSize={ui.world!.tileSize}
           waiting={ui.itemView.waiting}
-          hidden={ui.mode !== "edit"}
+          hidden={ui.mode !== "edit" || ui.menuOpen}
         />
       )}
+      {ui.menuOpen && <MainMenu client={client} ui={ui} />}
     </>
   );
 }

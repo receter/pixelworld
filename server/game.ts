@@ -14,6 +14,7 @@ import {
   type SolidAt,
 } from "../shared/movement.ts";
 import {
+  AVATAR_SIZE,
   type ClientMessage,
   type Dir,
   type ErrorCode,
@@ -227,6 +228,8 @@ export class GameServer {
         return this.dropItem(client, message.itemId);
       case "connectGoogle":
         return this.connectGoogle(client);
+      case "setAvatar":
+        return this.setAvatar(client, message.pixels);
       case "logout":
         if (client.token) this.store.deleteSession(client.token);
         client.ws.close(1000, "Logged out");
@@ -355,6 +358,17 @@ export class GameServer {
     send(client, { t: "googleConnected" });
   }
 
+  /** Only the own one. It is always opaque, whatever was sent. */
+  private setAvatar(client: Client, pixels: unknown) {
+    const bytes = typeof pixels === "string" && Buffer.from(pixels, "base64");
+    if (!bytes || bytes.length !== AVATAR_SIZE * AVATAR_SIZE * 4) {
+      send(client, { t: "error", error: "invalidAvatar" });
+      return;
+    }
+    for (let i = 3; i < bytes.length; i += 4) bytes[i] = 255;
+    this.store.setAvatar(client.user!.id, bytes);
+  }
+
   private resume(
     client: Client,
     message: Extract<ClientMessage, { t: "resume" }>,
@@ -425,6 +439,9 @@ export class GameServer {
       token,
       you: player,
       hasGoogle: user.google_id !== null,
+      hasPassword: user.password_hash !== "",
+      since: user.created_at,
+      avatar: user.avatar && Buffer.from(user.avatar).toString("base64"),
       world: { name: world.name, tileSize: world.tile_size },
       tiles: this.store.listTiles(world.id),
       library: this.store.listLibrary(world.id, user.id),

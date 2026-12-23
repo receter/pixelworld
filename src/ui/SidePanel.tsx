@@ -9,6 +9,7 @@ import { useIntl } from "react-intl";
 
 import { isTyping } from "../game/dom.ts";
 import type { GameClient } from "../game/GameClient.ts";
+import { cancelSomething } from "./escape.ts";
 import styles from "./SidePanel.module.css";
 import ui from "./ui.module.css";
 
@@ -40,6 +41,7 @@ export function SidePanel({
   useLayoutEffect(() => {
     const panel = ref.current!;
     const update = () => {
+      if (panel.hidden) return;
       client.setRightInset(panel.offsetWidth && panel.offsetWidth + 16);
     };
     update();
@@ -57,7 +59,7 @@ export function SidePanel({
     if (event.key !== "Escape" || hidden) return;
     event.stopImmediatePropagation();
     if (isTyping(event.target)) (event.target as HTMLElement).blur();
-    else onClose();
+    else if (!cancelSomething()) onClose();
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onKeyDown(event);

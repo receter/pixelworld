@@ -1,36 +1,3 @@
-.layer {
-  flex: 1;
-}
-
-.maskOptions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.maskOption {
-  justify-content: flex-start;
-  padding: 4px 8px;
-}
-
-.maskOption span {
-  outline: 1px solid #000;
-  width: 20px;
-  height: 20px;
-}
-
-.maskOption .blocked {
-  background: rgb(224 60 60);
-}
-
-.maskOption .free {
-  background: var(--see-through);
-}
-
-.maskOption[aria-pressed="true"] {
-  border-color: var(--gold);
-}
-
 .interactionText {
   width: 100%;
   resize: vertical;
@@ -106,4 +73,31 @@ li:hover .entryDelete,
   align-items: center;
   gap: 10px;
   overflow-wrap: anywhere;
+}
+
+/* Under the library: what using a tile replaced, and what changed since */
+
+.libraryNote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.libraryNote > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.changedFrom {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The library tile the layer was painted with */
+.current,
+.current:hover {
+  border-color: var(--gold);
 }

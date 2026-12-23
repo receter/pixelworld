@@ -40,3 +40,12 @@
 .grid[data-tool="fill"] {
   cursor: cell;
 }
+
+.toolIcon {
+  padding: 4px 7px;
+  font-size: 14px;
+}
+
+.grid[data-tool="move"] {
+  cursor: move;
+}

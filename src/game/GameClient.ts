@@ -21,7 +21,7 @@ import {
   type WorldInfo,
   type WorldText,
 } from "../../shared/protocol.ts";
-import { hitboxToPixels } from "./hitbox.ts";
+import { footLine, hitboxToPixels } from "./hitbox.ts";
 import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
 
@@ -42,6 +42,8 @@ export interface Tile {
   canvas: HTMLCanvasElement;
   /** The hitbox as it is shown in edit mode. */
   hitboxCanvas: HTMLCanvasElement | null;
+  /** Where the top layer stands, see `footLine`. */
+  footLine: number | null;
 }
 
 /**
@@ -70,6 +72,8 @@ export interface Walker {
 export type Status = "loggedOut" | "connecting" | "online" | "reconnecting";
 export type Mode = "play" | "edit";
 export type Cell = { x: number; y: number };
+/** What the tile editor paints: a layer, or the hitbox of the bottom layer. */
+export type EditLayer = Layer | "hitbox";
 
 /** What a cell holds; null is an empty cell. */
 export type TileContent =
@@ -100,13 +104,20 @@ export interface UiState {
   /** Set while someone new from Google chooses a name. */
   signup: { needsCode: boolean; error: Notice | null } | null;
   hasGoogle: boolean;
+  hasPassword: boolean;
+  /** When the player was created, in ms. */
+  since: number | null;
+  /** The own profile picture, null until it is drawn. */
+  avatar: Pixels | null;
+  /** The main menu, opened with the profile picture. */
+  menuOpen: boolean;
   world: WorldInfo | null;
   mode: Mode;
   selected: Cell | null;
   hovered: Cell | null;
   /** The one being painted. Kept while going from cell to cell, so a roof can
    * be painted in one go. */
-  layer: Layer;
+  layer: EditLayer;
   /** Whether a new top layer gets hideWhenUnder. Kept for the same reason. */
   newTopHides: boolean;
   /** The cell the player stands on. */
@@ -130,6 +141,8 @@ const SESSION_KEY = "pixelworld.session";
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000];
 /** While painting, a cell is sent to the server at most this often. */
 const EDIT_INTERVAL_MS = 100;
+/** The profile picture is sent at most this often while it is painted. */
+const AVATAR_INTERVAL_MS = 500;
 /** Other players jump over distances longer than this, in world pixels. */
 const MAX_GLIDE = 100;
 
@@ -167,6 +180,9 @@ export class GameClient {
   private ws: WebSocket | null = null;
   /** Set after returning from Google, until we are in the world. */
   private connectGoogleOnWelcome = false;
+  /** The profile picture changed, but the server doesn't have it yet. */
+  private avatarUnsent = false;
+  private avatarTimer: number | null = null;
   private reconnectAttempt = 0;
   private reconnectTimer: number | undefined;
   private toastTimer: number | undefined;
@@ -189,6 +205,10 @@ export class GameClient {
       savedName: session?.name ?? null,
       signup: null,
       hasGoogle: false,
+      hasPassword: false,
+      since: null,
+      avatar: null,
+      menuOpen: false,
       world: null,
       mode: "play",
       selected: null,
@@ -287,7 +307,51 @@ export class GameClient {
     this.send({ t: "logout" });
     localStorage.removeItem(SESSION_KEY);
     this.disconnect();
-    this.setUi({ status: "loggedOut", authError: null, savedName: null });
+    this.setUi({
+      status: "loggedOut",
+      authError: null,
+      savedName: null,
+      avatar: null,
+      menuOpen: false,
+    });
+  }
+
+  // Main menu and profile picture
+
+  toggleMenu() {
+    if (this.ui.menuOpen) return this.closeMenu();
+    const { itemView } = this.ui;
+    // It takes the place of the other panels.
+    this.setUi({
+      menuOpen: true,
+      selected: null,
+      inventoryOpen: false,
+      // A drawing that isn't saved yet is still there afterwards.
+      itemView: itemView?.view === "editor" ? itemView : null,
+    });
+  }
+
+  closeMenu() {
+    this.setUi({ menuOpen: false });
+  }
+
+  /** Shows the change right away and sends it a moment later. */
+  setAvatar(pixels: Pixels) {
+    this.setUi({ avatar: pixels });
+    this.avatarUnsent = true;
+    this.avatarTimer ??= window.setTimeout(
+      () => this.sendAvatar(),
+      AVATAR_INTERVAL_MS,
+    );
+  }
+
+  private sendAvatar() {
+    if (this.avatarTimer !== null) clearTimeout(this.avatarTimer);
+    this.avatarTimer = null;
+    const { avatar } = this.ui;
+    if (!avatar || this.ws?.readyState !== WebSocket.OPEN) return;
+    this.send({ t: "setAvatar", pixels: encodePixels(avatar) });
+    this.avatarUnsent = false;
   }
 
   private connect(hello: ClientMessage) {
@@ -519,6 +583,14 @@ export class GameClient {
       savedName: message.you.name,
       signup: null,
       hasGoogle: message.hasGoogle,
+      hasPassword: message.hasPassword,
+      since: message.since,
+      // A change that didn't get through yet wins.
+      avatar: this.avatarUnsent
+        ? this.ui.avatar
+        : message.avatar
+          ? decodePixels(message.avatar)
+          : null,
       world: message.world,
       library: message.library,
       items: message.items,
@@ -528,6 +600,7 @@ export class GameClient {
       tilesVersion: this.ui.tilesVersion + 1,
     });
     for (const { cell, content } of missed) this.editTile(cell, content);
+    if (this.avatarUnsent) this.sendAvatar();
     if (this.connectGoogleOnWelcome) {
       this.connectGoogleOnWelcome = false;
       this.send({ t: "connectGoogle" });
@@ -629,6 +702,7 @@ export class GameClient {
           hitboxToPixels({ walkable, hitbox }, this.tileSize),
           this.tileSize,
         ),
+      footLine: footLine({ walkable, hitbox }, this.tileSize),
       top: top && {
         pixels: top.pixels,
         hideWhenUnder: top.hideWhenUnder,
@@ -702,7 +776,7 @@ export class GameClient {
   }
 
   toggleInventory() {
-    this.setUi({ inventoryOpen: !this.ui.inventoryOpen });
+    this.setUi({ inventoryOpen: !this.ui.inventoryOpen, menuOpen: false });
   }
 
   closeInventory() {
@@ -761,10 +835,11 @@ export class GameClient {
       selected: cell,
       library: this.sortedLibrary(),
       itemView: null,
+      menuOpen: false,
     });
   }
 
-  setLayer(layer: Layer) {
+  setLayer(layer: EditLayer) {
     this.setUi({ layer });
   }
 
@@ -882,7 +957,11 @@ export class GameClient {
   // Items
 
   openItems(selected: number | null = null) {
-    this.setUi({ itemView: { view: "library", selected }, selected: null });
+    this.setUi({
+      itemView: { view: "library", selected },
+      selected: null,
+      menuOpen: false,
+    });
   }
 
   closeItems() {

@@ -1,6 +1,9 @@
+import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
+import { defaultAvatar } from "../game/avatar.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
+import { Avatar } from "./Avatar.tsx";
 import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./Hud.module.css";
 import items from "./Items.module.css";
@@ -40,7 +43,11 @@ export function Hud({ client, ui: state }: Props) {
   const placedItem = state.items.find(({ id }) => id === placing?.id);
   const carried = state.inventory.reduce((sum, { count }) => sum + count, 0);
   const help = placing ? PLACING_HELP : edit ? EDIT_HELP : PLAY_HELP;
-  const panelOpen = edit && (state.selected || (state.itemView && !placing));
+  const panelOpen =
+    state.menuOpen ||
+    (edit && (state.selected || (state.itemView && !placing)));
+  const name = state.savedName ?? "";
+  const fallback = useMemo(() => defaultAvatar(name), [name]);
 
   return (
     <>
@@ -85,16 +92,14 @@ export function Hud({ client, ui: state }: Props) {
         <button className={ui.button} onClick={toggleFullscreen}>
           <FormattedMessage id="hud.fullscreen" />
         </button>
-        {!state.hasGoogle && (
-          <button
-            className={ui.button}
-            onClick={() => location.assign(client.googleUrl(true))}
-          >
-            <FormattedMessage id="hud.connectGoogle" />
-          </button>
-        )}
-        <button className={ui.button} onClick={() => client.logout()}>
-          <FormattedMessage id="hud.logout" />
+        <button
+          className={styles.avatar}
+          aria-expanded={state.menuOpen}
+          onClick={() => client.toggleMenu()}
+          aria-label={intl.formatMessage({ id: "menu.open" })}
+          title={intl.formatMessage({ id: "menu.open" })}
+        >
+          <Avatar pixels={state.avatar ?? fallback} scale={1} />
         </button>
       </div>
       {/* The panels cover this side. */}

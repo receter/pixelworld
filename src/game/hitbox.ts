@@ -41,3 +41,23 @@ export function pixelsToHitbox(pixels: Pixels) {
     hitbox: blocked > 0 && blocked < tileSize * tileSize ? hitbox : null,
   };
 }
+
+/**
+ * Where a tile's top layer stands, in pixels from the top of the tile: the
+ * bottom edge of what blocks players. Characters whose feet are below it are
+ * drawn in front of the top layer, the others behind it. Null for a walkable
+ * tile, whose top layer is always above characters, like a roof.
+ */
+export function footLine(
+  { walkable, hitbox }: Collision,
+  tileSize: number,
+): number | null {
+  if (walkable) return null;
+  if (!hitbox) return tileSize;
+  for (let y = tileSize - 1; y >= 0; y--) {
+    for (let x = 0; x < tileSize; x++) {
+      if (isBlocked(hitbox, tileSize, x, y)) return y + 1;
+    }
+  }
+  return tileSize;
+}

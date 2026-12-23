@@ -1,3 +1,14 @@
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faEraser,
+  faEyeDropper,
+  faFillDrip,
+  faMoon,
+  faPencil,
+  faSquareDashed,
+  faSun,
+} from "@fortawesome/sharp-solid-svg-icons";
 import {
   type PointerEvent,
   useEffect,
@@ -8,12 +19,35 @@ import {
 import { FormattedMessage, useIntl } from "react-intl";
 
 import { isTyping } from "../game/dom.ts";
-import { drawLine, floodFill, type Pixels, type Point } from "../game/paint.ts";
+import {
+  type Allowed,
+  brushPixels,
+  drawLine,
+  floodFill,
+  isInside,
+  type Pixels,
+  type Point,
+  regionBetween,
+} from "../game/paint.ts";
 import type { Rgba } from "../game/pixels.ts";
+import { BrushBar } from "./BrushBar.tsx";
+import { drawFrame, drawGrid, drawGuide, drawOutline } from "./canvasMarks.ts";
 import styles from "./PaintCanvas.module.css";
+import { SelectionBar } from "./SelectionBar.tsx";
 import ui from "./ui.module.css";
 import type { History } from "./useHistory.ts";
-import type { PaintTools } from "./usePaintTools.ts";
+import type { PaintTools, Tool } from "./usePaintTools.ts";
+import { useSelection } from "./useSelection.ts";
+
+const ICONS: Record<Tool, IconDefinition> = {
+  pencil: faPencil,
+  eraser: faEraser,
+  fill: faFillDrip,
+  darken: faMoon,
+  lighten: faSun,
+  picker: faEyeDropper,
+  select: faSquareDashed,
+};
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -57,6 +91,10 @@ interface Props {
   draw: (ctx: CanvasRenderingContext2D) => void;
   /** Draws again when this changes. */
   version: string;
+  /** What is painted, e.g. a layer: something cut out only goes back there. */
+  target?: string;
+  /** A row to mark with a dashed line, in pixels from the top. */
+  guide?: number | null;
   history: History;
 }
 
@@ -71,13 +109,36 @@ export function PaintCanvas({
   colorAt,
   draw,
   version,
+  target = "",
+  guide = null,
   history,
 }: Props) {
   const { formatMessage: t } = useIntl();
   const { tool } = tools;
   const [hover, setHover] = useState<Point | null>(null);
   /** The stroke being painted: where it is, and the pixels it has changed. */
-  const stroke = useRef<{ at: Point; done: Set<number> } | null>(null);
+  const stroke = useRef<{
+    at: Point;
+    done: Set<number>;
+    allowed?: Allowed;
+  } | null>(null);
+  /** Dragging out a selection, or moving what is selected or pasted. */
+  const drag = useRef<
+    | { kind: "select"; from: Point; moved: boolean }
+    | { kind: "move"; from: Point; start: Point }
+    | null
+  >(null);
+  const selecting = useSelection({
+    tileSize,
+    mode: tools.mode,
+    target,
+    getPixels,
+    onPaint,
+  });
+  const { selection, floating } = selecting;
+
+  const { size: brushSize, shape: brushShape } = tools.brush;
+  const brush = () => brushPixels(brushSize, brushShape);
 
   /** The pixel under the pointer. The border around the tile is at -1 and tileSize. */
   const pointAt = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -90,9 +151,29 @@ export function PaintCanvas({
     return { point, onTile: borderSide(point, tileSize) === null };
   };
 
+  const onTileAt = ({ x, y }: Point) => ({
+    x: Math.min(tileSize - 1, Math.max(0, x)),
+    y: Math.min(tileSize - 1, Math.max(0, y)),
+  });
+
+  const startMoving = (
+    event: PointerEvent<HTMLCanvasElement>,
+    from: Point,
+    start: Point,
+  ) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { kind: "move", from, start: { x: start.x, y: start.y } };
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     const { point, onTile } = pointAt(event);
     event.preventDefault();
+    // Something being moved: dragging it moves it, a click elsewhere places it.
+    if (event.button === 0 && floating) {
+      if (isInside(point, floating)) startMoving(event, point, floating);
+      else selecting.place();
+      return;
+    }
     const withTool = event.button === 0 && tool === "picker";
     if (event.button === 2 || event.altKey || withTool) {
       if (tools.mode === "mask") return;
@@ -101,20 +182,38 @@ export function PaintCanvas({
       if (withTool) tools.setTool("pencil");
       return;
     }
-    if (event.button !== 0 || !onTile) return;
+    if (event.button !== 0) return;
+    if (tool === "select") {
+      const lifted = selection && isInside(point, selection);
+      const picked = lifted && selecting.pickUp();
+      if (picked) {
+        startMoving(event, point, picked);
+        return;
+      }
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const from = onTileAt(point);
+      drag.current = { kind: "select", from, moved: false };
+      selecting.select(regionBetween(from, from));
+      return;
+    }
+    if (!onTile) return;
     // These only change what is there.
     if (blank && tools.strengthTool) return;
+    const allowed = selecting.allowedFrom(point);
     tools.rememberColor();
     const before = getPixels();
     if (tool === "fill") {
-      const pixels = floodFill(before, point, tools.paint);
+      const pixels = floodFill(before, point, tools.paint, allowed);
       if (pixels !== before || blank) onPaint(pixels, true);
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     const done = new Set<number>();
-    stroke.current = { at: point, done };
-    onPaint(drawLine(before, point, point, tools.change, done), true);
+    stroke.current = { at: point, done, allowed };
+    onPaint(
+      drawLine(before, point, point, brush(), tools.change, done, allowed),
+      true,
+    );
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -124,23 +223,48 @@ export function PaintCanvas({
     setHover((prev) =>
       prev?.x === next?.x && prev?.y === next?.y ? prev : next,
     );
+    const dragging = drag.current;
+    if (dragging?.kind === "move") {
+      selecting.moveTo(
+        dragging.start.x + point.x - dragging.from.x,
+        dragging.start.y + point.y - dragging.from.y,
+      );
+    } else if (dragging?.kind === "select") {
+      const to = onTileAt(point);
+      if (to.x !== dragging.from.x || to.y !== dragging.from.y) {
+        dragging.moved = true;
+      }
+      selecting.select(regionBetween(dragging.from, to));
+    }
     if (!current) return;
-    const { at, done } = current;
+    const { at, done, allowed } = current;
     if (at.x === point.x && at.y === point.y) return;
     current.at = point;
     // The whole stroke is one undo step, made by its first pixel.
-    onPaint(drawLine(getPixels(), at, point, tools.change, done), false);
+    onPaint(
+      drawLine(getPixels(), at, point, brush(), tools.change, done, allowed),
+      false,
+    );
   };
 
   const endStroke = () => {
     stroke.current = null;
+    // A click without dragging selects nothing.
+    if (drag.current?.kind === "select" && !drag.current.moved) {
+      selecting.select(null);
+    }
+    drag.current = null;
   };
 
   // Keyboard shortcuts
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (isTyping(event.target)) return;
+    if (isTyping(event.target) || selecting.handleKey(event)) return;
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.code === "KeyZ") {
+    // By the character, because some layouts need AltGr (Ctrl+Alt) for it.
+    if (event.key === "[" || event.key === "]") {
+      event.preventDefault();
+      tools.setBrushSize(tools.brush.size + (event.key === "]" ? 1 : -1));
+    } else if (mod && event.code === "KeyZ") {
       event.preventDefault();
       if (event.shiftKey) history.redo();
       else history.undo();
@@ -160,6 +284,8 @@ export function PaintCanvas({
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
+  // Drawing
+
   const drawContent = useEffectEvent(draw);
   const gridRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -172,47 +298,65 @@ export function PaintCanvas({
       canvas.height = size;
     }
 
+    // The pixels, in a buffer of one canvas pixel each.
     const buffer = document.createElement("canvas");
     buffer.width = pixels;
     buffer.height = pixels;
-    drawContent(buffer.getContext("2d")!);
+    const content = buffer.getContext("2d")!;
+    drawContent(content);
+    if (floating) {
+      // Dimmed where it is off the tile and won't be placed.
+      const { x, y } = floating;
+      content.save();
+      content.beginPath();
+      content.rect(0, 0, pixels, pixels);
+      content.rect(1, 1, tileSize, tileSize);
+      content.clip("evenodd");
+      content.globalAlpha = 0.35;
+      content.drawImage(floating.canvas, x + 1, y + 1);
+      content.restore();
+      content.save();
+      content.beginPath();
+      content.rect(1, 1, tileSize, tileSize);
+      content.clip();
+      content.drawImage(floating.canvas, x + 1, y + 1);
+      content.restore();
+    }
 
     const ctx = canvas.getContext("2d")!;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(buffer, 0, 0, size, size);
 
+    // Marks over them, at screen resolution.
     const step = size / pixels;
-    const lines = (from: number, to: number, every: number, style: string) => {
-      const start = Math.round(from * step);
-      const end = Math.round(to * step);
-      ctx.beginPath();
-      for (let i = from; i <= to; i += every) {
-        const v = Math.round(i * step) + 0.5;
-        ctx.moveTo(v, start);
-        ctx.lineTo(v, end);
-        ctx.moveTo(start, v);
-        ctx.lineTo(end, v);
-      }
-      ctx.strokeStyle = style;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    };
-    if (cellSize >= 6) lines(0, pixels, 1, "rgba(255,255,255,0.07)");
-    lines(1, tileSize + 1, 8, "rgba(255,255,255,0.2)");
-
-    if (hover) {
-      const x = Math.round((hover.x + 1) * step);
-      const y = Math.round((hover.y + 1) * step);
-      const s = Math.round(step);
-      ctx.lineWidth = Math.max(1, Math.round(dpr));
-      ctx.strokeStyle = "#000";
-      ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
-      ctx.strokeStyle = "#fff";
-      ctx.strokeRect(x + 1.5, y + 1.5, s - 3, s - 3);
+    const line = Math.max(1, Math.round(dpr));
+    drawGrid(ctx, step, tileSize, cellSize);
+    if (guide !== null) drawGuide(ctx, step, tileSize, guide, line);
+    const framed = floating ?? selection;
+    if (framed) drawFrame(ctx, step, framed, line);
+    if (hover && !floating && tool !== "select") {
+      // What the brush would cover; on the border just the pixel.
+      const onTile = borderSide(hover, tileSize) === null;
+      const covered = onTile
+        ? brushPixels(brushSize, brushShape)
+        : [{ x: 0, y: 0 }];
+      drawOutline(ctx, step, hover, covered, line);
     }
-  }, [version, hover, tileSize, cellSize]);
+  }, [
+    version,
+    hover,
+    tileSize,
+    cellSize,
+    brushSize,
+    brushShape,
+    guide,
+    selection,
+    floating,
+    tool,
+  ]);
 
   const hoveredSide = hover && borderSide(hover, tileSize);
+  const movable = floating ?? (tool === "select" ? selection : null);
   const gridPx = (tileSize + 2) * cellSize;
 
   return (
@@ -221,12 +365,13 @@ export function PaintCanvas({
         {tools.tools.map(({ id, key }) => (
           <button
             key={id}
-            className={`${ui.button} ${ui.tool}`}
+            className={`${ui.button} ${ui.tool} ${styles.toolIcon}`}
             aria-pressed={tool === id}
             onClick={() => tools.setTool(id)}
+            aria-label={t({ id: `editor.${id}` })}
             title={`${t({ id: `editor.${id}` })} (${key})`}
           >
-            <FormattedMessage id={`editor.${id}`} />
+            <FontAwesomeIcon icon={ICONS[id]} />
           </button>
         ))}
         <span className={ui.spacer} />
@@ -234,27 +379,32 @@ export function PaintCanvas({
           className={`${ui.button} ${ui.tool}`}
           onClick={history.undo}
           disabled={!history.canUndo}
-          aria-label={t({ id: "editor.undo" })}
           title={t({ id: "editor.undoHint" })}
         >
-          ↶
+          <FormattedMessage id="editor.undo" />
         </button>
         <button
           className={`${ui.button} ${ui.tool}`}
           onClick={history.redo}
           disabled={!history.canRedo}
-          aria-label={t({ id: "editor.redo" })}
           title={t({ id: "editor.redoHint" })}
         >
-          ↷
+          <FormattedMessage id="editor.redo" />
         </button>
       </div>
+      <BrushBar tools={tools} />
       <div className={styles.gridFrame}>
         <canvas
           ref={gridRef}
           className={styles.grid}
           style={{ width: gridPx, height: gridPx }}
-          data-tool={hoveredSide && tool !== "picker" ? "none" : tool}
+          data-tool={
+            movable && hover && isInside(hover, movable)
+              ? "move"
+              : hoveredSide && tool !== "picker"
+                ? "none"
+                : tool
+          }
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endStroke}
@@ -280,6 +430,7 @@ export function PaintCanvas({
           ))}
         </div>
       </div>
+      <SelectionBar selection={selecting} tileSize={tileSize} />
     </>
   );
 }

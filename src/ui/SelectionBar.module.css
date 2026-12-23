@@ -1,0 +1,47 @@
+.bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid var(--gold);
+  background: var(--panel-raised);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.bar p {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.scale input[type="range"] {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  accent-color: var(--gold);
+}
+
+.percent {
+  padding: 4px 6px;
+  width: 10ch;
+  min-height: 28px;
+  text-align: right;
+}
+
+/* "Copied" without a selection: the whole layer */
+.status {
+  margin: 0;
+  color: var(--gold);
+  font-size: 11px;
+}

@@ -1,0 +1,41 @@
+.brush {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brush[data-hidden="true"] {
+  visibility: hidden;
+}
+
+.brush > div {
+  display: flex;
+  gap: 4px;
+}
+
+.size {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.size input {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  accent-color: var(--gold);
+}
+
+.size output {
+  min-width: 4ch;
+  color: var(--ink);
+  text-align: right;
+}
+
+.shape {
+  padding: 4px 8px;
+  font-size: 11px;
+}

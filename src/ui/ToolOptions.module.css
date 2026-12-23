@@ -12,7 +12,7 @@
   text-transform: uppercase;
 }
 
-.strength {
+.slider {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -20,16 +20,16 @@
   font-size: 12px;
 }
 
-.strength span {
+.slider span {
   display: flex;
   justify-content: space-between;
 }
 
-.strength output {
+.slider output {
   color: var(--ink);
 }
 
-.strength input {
+.slider input {
   margin: 0;
   accent-color: var(--gold);
 }

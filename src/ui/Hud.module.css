@@ -66,6 +66,26 @@
   box-shadow: var(--hard-shadow);
 }
 
+/* The profile picture opens the main menu. Its shadow follows the circle. */
+.actions > .avatar {
+  cursor: pointer;
+  box-shadow: none;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  padding: 0;
+}
+
+.avatar:hover,
+.avatar[aria-expanded="true"] {
+  transform: translate(-1px, -1px);
+}
+
+.avatar:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
 .legal {
   position: fixed;
   top: 60px;

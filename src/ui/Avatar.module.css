@@ -1,0 +1,6 @@
+.avatar {
+  display: block;
+  /* A hard shadow that follows the pixel circle. */
+  filter: drop-shadow(2px 2px 0 #000);
+  image-rendering: pixelated;
+}

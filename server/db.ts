@@ -118,7 +118,8 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 export const DB_FILE =
   process.env.DB_FILE ?? path.join(ROOT, "data", "pixelworld.db");
 
-const USER_COLUMNS = "id, name, password_hash, google_id, blocked_at";
+const USER_COLUMNS =
+  "id, name, password_hash, created_at, google_id, blocked_at, avatar";
 const LIBRARY_COLUMNS =
   "l.id, l.name, l.layer, l.pixels, l.walkable, l.hitbox, l.top_hide, u.name AS created_by_name";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -128,9 +129,12 @@ export interface UserRow {
   name: string;
   /** Empty for players who signed up with Google, so no password matches. */
   password_hash: string;
+  created_at: number;
   google_id: string | null;
   /** Null unless the player is blocked. */
   blocked_at: number | null;
+  /** The profile picture, null until they draw one. */
+  avatar: Uint8Array | null;
 }
 
 export interface WorldRow {
@@ -232,6 +236,7 @@ export class Store {
     this.addMissingColumn("positions", "pixel_y", "INTEGER");
     this.addMissingColumn("users", "google_id", "TEXT");
     this.addMissingColumn("users", "blocked_at", "INTEGER");
+    this.addMissingColumn("users", "avatar", "BLOB");
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS users_google_id ON users (google_id)",
     );
@@ -291,6 +296,12 @@ export class Store {
         "INSERT INTO users (name, password_hash, google_id, created_at) VALUES (?, '', ?, ?)",
       )
       .run(name, googleId, Date.now());
+  }
+
+  setAvatar(userId: number, pixels: Buffer) {
+    this.db
+      .prepare("UPDATE users SET avatar = ? WHERE id = ?")
+      .run(pixels, userId);
   }
 
   /** Returns false when the player already has a Google account. */
