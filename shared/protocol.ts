@@ -1,6 +1,7 @@
 // Messages exchanged over the WebSocket between browser and server.
 // Imported by both sides, so keep this file free of runtime dependencies.
 
+import type { Character } from "./characters.ts";
 import type { Access, PublicRole, Role } from "./worlds.ts";
 
 export type Side = "up" | "down" | "left" | "right";
@@ -174,6 +175,8 @@ export interface PlayerState {
   dir: Dir;
   /** The profile picture, see AVATAR_SIZE. Null until they draw one. */
   avatar: string | null;
+  /** What they look like in the world. */
+  character: Character;
 }
 
 export type ClientMessage =
@@ -188,6 +191,7 @@ export type ClientMessage =
   | { t: "logout" }
   /** The own profile picture, AVATAR_SIZE² opaque RGBA pixels in base64. */
   | { t: "setAvatar"; pixels: string }
+  | { t: "setCharacter"; character: Character }
   /** Go to another world, where the player was last or at its origin. */
   | { t: "enterWorld"; world: string }
   /** Asks for a `worldMenu`. */
@@ -332,6 +336,7 @@ export type ServerMessage =
   | { t: "inventory"; items: InventoryEntry[] }
   /** Someone in the world changed their profile picture. */
   | { t: "playerAvatar"; id: number; avatar: string }
+  | { t: "playerCharacter"; id: number; character: Character }
   /** What this player may do here, or the world's settings, changed. */
   | { t: "worldInfo"; world: WorldInfo }
   | {

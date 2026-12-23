@@ -1,3 +1,4 @@
+import { type Character, DEFAULT_CHARACTER } from "../../shared/characters.ts";
 import {
   type InteractionTarget,
   interactionTarget,
@@ -56,6 +57,7 @@ export interface Tile {
 export interface Walker {
   id: number;
   name: string;
+  character: Character;
   x: number;
   y: number;
   dir: Dir;
@@ -118,6 +120,8 @@ export interface UiState {
   since: number | null;
   /** The own profile picture, null until it is drawn. */
   avatar: Pixels | null;
+  /** What the own player looks like in the world. */
+  character: Character;
   /** The account menu or the world menu, which take the place of the panels. */
   menu: Menu | null;
   /** Everyone else in this world. */
@@ -199,6 +203,7 @@ export class GameClient {
   private connectGoogleOnWelcome = false;
   /** The profile picture changed, but the server doesn't have it yet. */
   private avatarUnsent = false;
+  private characterUnsent = false;
   private avatarTimer: number | null = null;
   private reconnectAttempt = 0;
   private reconnectTimer: number | undefined;
@@ -234,6 +239,7 @@ export class GameClient {
       hasPassword: false,
       since: null,
       avatar: null,
+      character: DEFAULT_CHARACTER,
       menu: null,
       world: null,
       mode: "play",
@@ -425,6 +431,14 @@ export class GameClient {
     );
   }
 
+  /** Changes how the own player looks, for everyone. */
+  setCharacter(character: Character) {
+    if (this.me) this.me.character = character;
+    this.setUi({ character });
+    this.characterUnsent = this.ws?.readyState !== WebSocket.OPEN;
+    this.send({ t: "setCharacter", character });
+  }
+
   private sendAvatar() {
     if (this.avatarTimer !== null) clearTimeout(this.avatarTimer);
     this.avatarTimer = null;
@@ -585,6 +599,11 @@ export class GameClient {
       case "playerAvatar":
         this.avatars.set(message.id, decodePixels(message.avatar));
         return this.updatePlayers();
+      case "playerCharacter": {
+        const walker = this.others.get(message.id);
+        if (walker) walker.character = message.character;
+        return;
+      }
       case "worldInfo": {
         // Without the right to build, edit mode closes.
         if (!canBuild(message.world.access)) this.setMode("play");
@@ -693,6 +712,8 @@ export class GameClient {
       this.avatars.set(player.id, decodeAvatar(player.avatar));
     }
     this.me = walkerFrom(message.you);
+    // A change that didn't get through yet wins.
+    if (this.characterUnsent) this.me.character = this.ui.character;
     const { x, y, dir } = message.you;
     this.synced = { x, y, dir };
     this.usedTiles = []; // the server's order already includes them
@@ -710,6 +731,7 @@ export class GameClient {
         : message.avatar
           ? decodePixels(message.avatar)
           : null,
+      character: this.me.character,
       world: message.world,
       library: message.library,
       items: message.items,
@@ -726,6 +748,7 @@ export class GameClient {
     }
     for (const { cell, content } of missed) this.editTile(cell, content);
     if (this.avatarUnsent) this.sendAvatar();
+    if (this.characterUnsent) this.setCharacter(this.ui.character);
     if (this.connectGoogleOnWelcome) {
       this.connectGoogleOnWelcome = false;
       this.send({ t: "connectGoogle" });
@@ -1194,6 +1217,7 @@ function walkerFrom(player: PlayerState): Walker {
   return {
     id: player.id,
     name: player.name,
+    character: player.character,
     x: player.x,
     y: player.y,
     dir: player.dir,

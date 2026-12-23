@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import type { Character } from "../shared/characters.ts";
 import type { InteractableCell } from "../shared/interaction.ts";
 import { type Hitbox, solidPart } from "../shared/movement.ts";
 import type {
@@ -148,7 +149,7 @@ export const DB_FILE =
   process.env.DB_FILE ?? path.join(ROOT, "data", "pixelworld.db");
 
 const USER_COLUMNS =
-  "id, name, password_hash, created_at, google_id, blocked_at, avatar";
+  "id, name, password_hash, created_at, google_id, blocked_at, avatar, character";
 const LIBRARY_COLUMNS =
   "l.id, l.name, l.layer, l.pixels, l.walkable, l.hitbox, l.top_hide, u.name AS created_by_name";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -164,6 +165,8 @@ export interface UserRow {
   blocked_at: number | null;
   /** The profile picture, null until they draw one. */
   avatar: Uint8Array | null;
+  /** One of CHARACTERS, null until they choose one. */
+  character: string | null;
 }
 
 export interface WorldRow {
@@ -279,6 +282,7 @@ export class Store {
     this.addMissingColumn("users", "google_id", "TEXT");
     this.addMissingColumn("users", "blocked_at", "INTEGER");
     this.addMissingColumn("users", "avatar", "BLOB");
+    this.addMissingColumn("users", "character", "TEXT");
     this.addMissingColumn(
       "worlds",
       "owner_id",
@@ -374,6 +378,12 @@ export class Store {
     this.db
       .prepare("UPDATE users SET avatar = ? WHERE id = ?")
       .run(pixels, userId);
+  }
+
+  setCharacter(userId: number, character: Character) {
+    this.db
+      .prepare("UPDATE users SET character = ? WHERE id = ?")
+      .run(character, userId);
   }
 
   /** Returns false when the player already has a Google account. */

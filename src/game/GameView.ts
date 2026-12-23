@@ -28,7 +28,7 @@ import {
   FEET,
   type Frame,
   FRAME_SIZE,
-  HEAD_TOP,
+  headTop,
 } from "./sprites.ts";
 import { Walking } from "./Walking.ts";
 
@@ -582,7 +582,7 @@ export class GameView {
         scene.drawImage(top!.canvas, ox + x * ts, oy + y * ts);
       } else {
         const { walker, frame, sx, sy } = entry.placed;
-        drawCharacter(scene, walker.dir, frame, sx, sy);
+        drawCharacter(scene, walker.character, walker.dir, frame, sx, sy);
       }
     }
     for (const { x, y, top, footLine } of tops) {
@@ -604,7 +604,8 @@ export class GameView {
 
     for (const { walker, sx, sy } of walkers) {
       if (walker === client.me) continue;
-      drawLabel(scene, walker.name, sx + FRAME_SIZE / 2, sy + HEAD_TOP - 1);
+      const labelY = sy + headTop(walker.character) - 1;
+      drawLabel(scene, walker.name, sx + FRAME_SIZE / 2, labelY);
     }
     if (!edit) this.drawInteractionIndicator(now, ox, oy, ts);
     // Above the tile, or above a character standing on it if that is taller.
@@ -795,7 +796,7 @@ export class GameView {
     if (!covered) return;
     // Keeps the outline only where the top layer is, as strong as it is opaque.
     mask.globalCompositeOperation = "source-in";
-    drawOutline(mask, walker.dir, frame, 0, 0);
+    drawOutline(mask, walker.character, walker.dir, frame, 0, 0);
     mask.globalCompositeOperation = "source-over";
     scene.drawImage(mask.canvas, sx, sy);
   }
@@ -866,7 +867,7 @@ export class GameView {
     const standing = target.x === cell.x && target.y === cell.y;
     const centerX = standing ? me.x : target.x * ts + Math.round(ts / 2);
     const top = standing
-      ? me.y - FEET.y + HEAD_TOP - KEY_HEIGHT - 2
+      ? me.y - FEET.y + headTop(me.character) - KEY_HEIGHT - 2
       : target.y * ts + Math.round((ts - KEY_HEIGHT) / 2);
     const left = centerX - Math.round(KEY_WIDTH / 2);
     const bob = Math.floor(now / 400) % 2;

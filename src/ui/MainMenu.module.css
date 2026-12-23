@@ -41,3 +41,31 @@
   justify-content: flex-start;
   margin-top: auto;
 }
+
+.characters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.character {
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 10px 8px;
+  font-size: 12px;
+}
+
+/* Like a chosen item: the picture stays on the panel's color. */
+.character[aria-pressed="true"] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+/* The first frame of the sheet, standing and facing down, twice as large. */
+.sprite {
+  background-position: 0 0;
+  background-size: 1536px 512px;
+  image-rendering: pixelated;
+  width: 64px;
+  height: 64px;
+}

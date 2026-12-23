@@ -1,15 +1,26 @@
+import type { Character } from "../../shared/characters.ts";
 import type { Dir } from "../../shared/protocol.ts";
-import sheetUrl from "../assets/Mage-Red.png";
+import mageRedUrl from "../assets/Mage-Red.png";
+import womanBlondeUrl from "../assets/Woman-Blonde.png";
 
-// The character sheet is a grid of 32×32 frames. Each row is one facing,
+// Each character sheet is a grid of 32×32 frames. Each row is one facing,
 // counter-clockwise from the front: down, down-right, right, up-right, up,
 // up-left, left, down-left. Columns 0-3 are standing and walking; the rest
 // (weapons, getting hurt, ...) isn't used yet.
 
 /** Width and height of one frame. One sprite pixel is one world pixel. */
 export const FRAME_SIZE = 32;
-/** Where the hat starts, from the top of the frame. */
-export const HEAD_TOP = 5;
+/**
+ * The sheet of each character, and where its head (or hat) starts from the
+ * top of the frame. The feet are at the same place in all of them.
+ */
+const SHEETS: Record<Character, { url: string; headTop: number }> = {
+  "mage-red": { url: mageRedUrl, headTop: 5 },
+  "woman-blonde": { url: womanBlondeUrl, headTop: 6 },
+};
+
+export const sheetUrl = (character: Character) => SHEETS[character].url;
+export const headTop = (character: Character) => SHEETS[character].headTop;
 
 /** The middle of the feet in the frame: this is at the player's position. */
 export const FEET = { x: 16, y: 21 } as const;
@@ -36,19 +47,27 @@ const SHADOW = [
   [12, 24, 8],
 ];
 
-const sheet = new Image();
-sheet.src = sheetUrl;
+/** Loaded when a character is first drawn. */
+const images = new Map<Character, HTMLImageElement>();
+/** The walking frames as outlines, made from the sheet when first needed. */
+const outlines = new Map<Character, HTMLCanvasElement>();
+
+/** The sheet, once it has loaded. */
+function loaded(character: Character): HTMLImageElement | null {
+  let image = images.get(character);
+  if (!image) {
+    image = new Image();
+    image.src = SHEETS[character].url;
+    images.set(character, image);
+  }
+  return image.complete && image.naturalWidth > 0 ? image : null;
+}
 
 /** Light on the edge of the character, dark around it, to show on any color. */
 const OUTLINE_INNER = [255, 255, 255, 170];
 const OUTLINE_OUTER = [0, 0, 0, 90];
 
-/** The walking frames as outlines, made from the sheet when first needed. */
-let outlines: HTMLCanvasElement | null = null;
-
-const isLoaded = () => sheet.complete && sheet.naturalWidth > 0;
-
-function makeOutlines(): HTMLCanvasElement {
+function makeOutlines(sheet: HTMLImageElement): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = Object.keys(COLUMNS).length * FRAME_SIZE;
   canvas.height = sheet.naturalHeight;
@@ -111,12 +130,14 @@ function drawFrame(
  */
 export function drawCharacter(
   ctx: CanvasRenderingContext2D,
+  character: Character,
   dir: Dir,
   frame: Frame,
   x: number,
   y: number,
 ) {
-  if (!isLoaded()) return;
+  const sheet = loaded(character);
+  if (!sheet) return;
   ctx.fillStyle = "rgba(0,0,0,0.28)";
   for (const [sx, sy, width] of SHADOW) ctx.fillRect(x + sx, y + sy, width, 1);
   drawFrame(ctx, sheet, dir, frame, x, y);
@@ -125,12 +146,18 @@ export function drawCharacter(
 /** Draws only the outline of the character, positioned like drawCharacter. */
 export function drawOutline(
   ctx: CanvasRenderingContext2D,
+  character: Character,
   dir: Dir,
   frame: Frame,
   x: number,
   y: number,
 ) {
-  if (!isLoaded()) return;
-  outlines ??= makeOutlines();
-  drawFrame(ctx, outlines, dir, frame, x, y);
+  const sheet = loaded(character);
+  if (!sheet) return;
+  let outline = outlines.get(character);
+  if (!outline) {
+    outline = makeOutlines(sheet);
+    outlines.set(character, outline);
+  }
+  drawFrame(ctx, outline, dir, frame, x, y);
 }

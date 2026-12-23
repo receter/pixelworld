@@ -113,6 +113,9 @@ export const en = {
   "menu.pictureDone": "Done",
   "menu.pictureHint":
     "Only the circle shows. Every change is your picture right away.",
+  "menu.character": "Character",
+  "character.mage-red": "Red mage",
+  "character.woman-blonde": "Blonde woman",
   "menu.account": "Account",
   "menu.since": "Player since",
   "menu.password": "Password",

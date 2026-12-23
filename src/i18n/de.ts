@@ -114,6 +114,9 @@ export const de: Record<MessageId, string> = {
   "menu.pictureDone": "Fertig",
   "menu.pictureHint":
     "Nur der Kreis ist zu sehen. Jede Änderung ist sofort dein Bild.",
+  "menu.character": "Figur",
+  "character.mage-red": "Roter Magier",
+  "character.woman-blonde": "Blonde Frau",
   "menu.account": "Konto",
   "menu.since": "Spieler seit",
   "menu.password": "Passwort",

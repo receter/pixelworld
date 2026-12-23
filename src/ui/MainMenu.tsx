@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
+import { CHARACTERS } from "../../shared/characters.ts";
 import { AVATAR_SIZE } from "../../shared/protocol.ts";
 import { defaultAvatar, inCircle } from "../game/avatar.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
 import { colorAt, type Pixels, type Point } from "../game/paint.ts";
 import { pixelsToCanvas, TRANSPARENT } from "../game/pixels.ts";
+import { sheetUrl } from "../game/sprites.ts";
 import { Avatar } from "./Avatar.tsx";
 import { FooterLinks } from "./FooterLinks.tsx";
 import styles from "./MainMenu.module.css";
@@ -57,6 +59,29 @@ export function MainMenu({
               <button className={ui.button} onClick={() => setEditing(true)}>
                 <FormattedMessage id="menu.editPicture" />
               </button>
+            </div>
+          </section>
+
+          <section className={panel.section}>
+            <h3 className={panel.heading}>
+              <FormattedMessage id="menu.character" />
+            </h3>
+            <div className={styles.characters} role="group">
+              {CHARACTERS.map((character) => (
+                <button
+                  key={character}
+                  className={`${ui.button} ${styles.character}`}
+                  aria-pressed={state.character === character}
+                  onClick={() => client.setCharacter(character)}
+                >
+                  <span
+                    className={styles.sprite}
+                    style={{ backgroundImage: `url(${sheetUrl(character)})` }}
+                    aria-hidden
+                  />
+                  <FormattedMessage id={`character.${character}`} />
+                </button>
+              ))}
             </div>
           </section>
 

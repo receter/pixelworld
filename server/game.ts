@@ -1,5 +1,6 @@
 import type { WebSocket } from "ws";
 
+import { DEFAULT_CHARACTER, isCharacter } from "../shared/characters.ts";
 import {
   type InteractionTarget,
   interactionTarget,
@@ -292,6 +293,8 @@ export class GameServer {
         return this.connectGoogle(client);
       case "setAvatar":
         return this.setAvatar(client, message.pixels);
+      case "setCharacter":
+        return this.setCharacter(client, message.character);
       case "enterWorld":
         return this.enterFromMenu(client, message.world);
       case "worldMenu":
@@ -450,6 +453,20 @@ export class GameServer {
     );
   }
 
+  private setCharacter(client: Client, character: unknown) {
+    if (!isCharacter(character)) {
+      send(client, { t: "error", error: "malformed" });
+      return;
+    }
+    this.store.setCharacter(client.user!.id, character);
+    const player = client.player!;
+    player.character = character;
+    client.room!.broadcast(
+      { t: "playerCharacter", id: player.id, character },
+      client,
+    );
+  }
+
   private resume(
     client: Client,
     message: Extract<ClientMessage, { t: "resume" }>,
@@ -575,6 +592,9 @@ export class GameServer {
       id: user.id,
       name: user.name,
       avatar: user.avatar && Buffer.from(user.avatar).toString("base64"),
+      character: isCharacter(user.character)
+        ? user.character
+        : DEFAULT_CHARACTER,
       ...position,
     };
     client.room = room;

@@ -180,8 +180,8 @@ screen, within one an iris closes and opens.
 
 **Menu:** your round profile picture at the top right opens the main menu. There you
 draw the picture, with the same tools as a bottom layer (only the circle shows), see how
-you sign in, connect Google, switch the language, open the privacy policy and terms,
-and log out.
+you sign in, choose what your character looks like, connect Google, switch the
+language, open the privacy policy and terms, and log out.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
 mouse wheel to zoom, `T` or `Esc` to go back to play mode. What players can't walk
@@ -262,7 +262,7 @@ src/
   game/GameClient.ts WebSocket connection, world state, UI store
   game/GameView.ts   canvas loop: input, camera, rendering
   game/Walking.ts    moves the local player
-  game/sprites.ts    draws the player and its outline from assets/Mage-Red.png
+  game/sprites.ts    draws the characters and their outlines from the sheets in assets/
   game/hitbox.ts     turns hitboxes into pixels to paint, and back
   game/roofs.ts      which top layers are hidden above the player
   game/pixelText.ts  pixel font for text inside the world
