@@ -166,6 +166,14 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
     setBrushSize(size: number) {
       changeBrush({ size: Math.min(MAX_BRUSH, Math.max(1, size)) });
     },
+    /** From the size it has then, for steps faster than React renders. */
+    stepBrushSize(by: number) {
+      if (!brushTool) return;
+      setBrushes((all) => {
+        const size = Math.min(MAX_BRUSH, Math.max(1, all[brushTool].size + by));
+        return { ...all, [brushTool]: { ...all[brushTool], size } };
+      });
+    },
     setBrushShape(shape: BrushShape) {
       changeBrush({ shape });
     },

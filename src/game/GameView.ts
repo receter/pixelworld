@@ -6,6 +6,7 @@ import {
   type Side,
 } from "../../shared/protocol.ts";
 import { canvasAt } from "./animation.ts";
+import { debugStats } from "./debugStats.ts";
 import { isTyping } from "./dom.ts";
 import {
   type Cell,
@@ -41,6 +42,9 @@ const STRIDE = 16;
 const STAND_MS = 100;
 const PAN_SPEED = 700; // CSS px per second, edit mode arrow keys
 const DRAG_THRESHOLD = 4;
+/** Two clicks within this time (ms) and distance are a double click. */
+const DOUBLE_CLICK_MS = 400;
+const DOUBLE_CLICK_DISTANCE = 8;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 12;
 /** How long the old world takes to go away and the new one to come, in ms. */
@@ -48,6 +52,8 @@ const TRAVEL: Record<Arrival, { duration: number; black: number }> = {
   overworld: { duration: 700, black: 200 },
   subworld: { duration: 450, black: 120 },
 };
+/** How long the black lasts before it says that the world is loading. */
+const LOADING_DELAY_MS = 300;
 /** The largest blocks when the world pixelates, in world pixels. */
 const MAX_BLOCK = 24;
 
@@ -122,7 +128,13 @@ export class GameView {
     start: number;
     from: HTMLCanvasElement;
     center: [number, number];
+    /** When the new world was there; null while still waiting for it. */
+    arrived: number | null;
+    /** The trip didn't happen: from when, and how black it was then. */
+    back?: { at: number; from: number };
   } | null = null;
+  /** Shown in the black while a world takes long to load. */
+  private loadingText = "";
   /** A canvas for the effects of travelling. */
   private readonly effect = document.createElement("canvas");
   private lastSelected: Cell | null = null;
@@ -134,6 +146,9 @@ export class GameView {
   private shift = false;
   /** The last direction pressed, kept until the game loop has acted on it, so taps shorter than a frame still count. */
   private tap: Side | null = null;
+  /** For double clicks; the cell is the first click's, the camera may glide. */
+  private lastClick: { cell: Cell; time: number; x: number; y: number } | null =
+    null;
   private pointer: {
     id: number;
     startX: number;
@@ -158,7 +173,9 @@ export class GameView {
     this.mask = mask.getContext("2d")!;
     this.client = client;
     this.walking = new Walking(client);
-    client.onArrival = (arrival) => this.startTravel(arrival);
+    client.onDepart = (arrival) => this.startTravel(arrival, null);
+    client.onArrival = (arrival) => this.arrive(arrival);
+    client.onStay = () => this.cancelTravel();
 
     this.resize();
     // Stored in CSS pixels so it survives moving to a screen with another pixel ratio.
@@ -168,6 +185,16 @@ export class GameView {
       Math.max(MIN_ZOOM, Math.round(saved * this.dpr)),
     );
     this.snapCameraToPlayer();
+    // The first world comes out of the black the login screen leaves.
+    const { duration, black } = TRAVEL.overworld;
+    const start = performance.now() - duration - black;
+    this.travel = {
+      arrival: "overworld",
+      start,
+      from: document.createElement("canvas"),
+      center: [0, 0],
+      arrived: start,
+    };
 
     this.listen(window, "resize", () => this.resize());
     this.listen(window, "keydown", (e) => this.onKeyDown(e as KeyboardEvent));
@@ -183,6 +210,16 @@ export class GameView {
       this.onPointerUp(e as PointerEvent),
     );
     this.listen(canvas, "pointercancel", () => (this.pointer = null));
+    // Before anything else sees it: the second click of a double click can
+    // land on the editor the first one opened.
+    this.listen(
+      window,
+      "pointerdown",
+      (e) => this.onAnyPointerDown(e as PointerEvent),
+      {
+        capture: true,
+      },
+    );
     this.listen(canvas, "pointerleave", () => {
       if (!this.pointer) this.client.setHovered(null);
     });
@@ -198,6 +235,12 @@ export class GameView {
     cancelAnimationFrame(this.frame);
     for (const off of this.cleanup) off();
     this.client.onArrival = null;
+    this.client.onDepart = null;
+    this.client.onStay = null;
+  }
+
+  setLoadingText(text: string) {
+    this.loadingText = text;
   }
 
   private listen(
@@ -358,6 +401,31 @@ export class GameView {
     };
   }
 
+  /** A second click on a cell that is now under a panel still counts. */
+  private onAnyPointerDown(e: PointerEvent) {
+    const last = this.lastClick;
+    if (!last || e.target === this.canvas || e.button !== 0) return;
+    const soon = performance.now() - last.time < DOUBLE_CLICK_MS;
+    const near =
+      Math.hypot(e.clientX - last.x, e.clientY - last.y) <=
+      DOUBLE_CLICK_DISTANCE;
+    if (!soon || !near) return;
+    this.lastClick = null;
+    e.preventDefault();
+    e.stopPropagation();
+    // Nor does the click that follows reach the panel.
+    const swallow = (click: Event) => {
+      click.stopPropagation();
+      click.preventDefault();
+    };
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    window.setTimeout(
+      () => window.removeEventListener("click", swallow, { capture: true }),
+      DOUBLE_CLICK_MS,
+    );
+    this.client.doubleClickCell(last.cell);
+  }
+
   private onPointerMove(e: PointerEvent) {
     if (this.client.getSnapshot().mode === "edit") {
       this.client.setHovered(this.cellAt(e.clientX, e.clientY));
@@ -371,6 +439,7 @@ export class GameView {
       p.dragging = true;
     }
     if (p.dragging) {
+      this.lastClick = null;
       this.glide = null;
       this.camX -= ((e.clientX - p.lastX) * this.dpr) / this.zoom;
       this.camY -= ((e.clientY - p.lastY) * this.dpr) / this.zoom;
@@ -385,9 +454,24 @@ export class GameView {
     if (!p || p.id !== e.pointerId) return;
     this.pointer = null;
     this.canvas.style.cursor = "";
-    if (!p.dragging && !p.pan && this.client.getSnapshot().mode === "edit") {
-      this.client.clickCell(this.cellAt(e.clientX, e.clientY));
+    if (p.pan) this.lastClick = null;
+    if (p.dragging || p.pan || this.client.getSnapshot().mode !== "edit") {
+      return;
     }
+    const last = this.lastClick;
+    const now = performance.now();
+    const near =
+      last &&
+      Math.hypot(e.clientX - last.x, e.clientY - last.y) <=
+        DOUBLE_CLICK_DISTANCE;
+    if (last && near && now - last.time < DOUBLE_CLICK_MS) {
+      this.lastClick = null;
+      this.client.doubleClickCell(last.cell);
+      return;
+    }
+    const cell = this.cellAt(e.clientX, e.clientY);
+    this.lastClick = { cell, time: now, x: e.clientX, y: e.clientY };
+    this.client.clickCell(cell);
   }
 
   private onWheel(e: WheelEvent) {
@@ -399,6 +483,7 @@ export class GameView {
   // Simulation
 
   private tick = (now: number) => {
+    if (import.meta.env.DEV) debugStats.frame(now);
     const dt = Math.min(0.1, (now - this.lastTime) / 1000);
     this.lastTime = now;
     this.update(now, dt);
@@ -646,16 +731,44 @@ export class GameView {
 
   // Travelling
 
-  private startTravel(arrival: Arrival) {
+  /** `arrived` is null when leaving before the new world is there. */
+  private startTravel(arrival: Arrival, arrived: number | null) {
     const from = document.createElement("canvas");
     from.width = this.scene.canvas.width;
     from.height = this.scene.canvas.height;
     from.getContext("2d")!.drawImage(this.scene.canvas, 0, 0);
+    const start = performance.now();
     this.travel = {
       arrival,
-      start: performance.now(),
+      start,
       from,
       center: this.playerInScene(...this.origin()),
+      arrived: arrived ?? null,
+    };
+  }
+
+  /** The new world is there: it comes in once the old one has gone. */
+  private arrive(arrival: Arrival) {
+    const now = performance.now();
+    const travel = this.travel;
+    if (travel && travel.arrived === null && !travel.back) {
+      // Both effects are all black in the middle, so either can come in.
+      travel.arrival = arrival;
+      travel.arrived = now;
+    } else {
+      this.startTravel(arrival, now);
+    }
+  }
+
+  /** The old world comes back from as far as it had gone. */
+  private cancelTravel() {
+    const travel = this.travel;
+    if (!travel || travel.arrived !== null || travel.back) return;
+    const now = performance.now();
+    const { duration } = TRAVEL[travel.arrival];
+    travel.back = {
+      at: now,
+      from: Math.min(1, (now - travel.start) / duration),
     };
   }
 
@@ -676,26 +789,36 @@ export class GameView {
     const { width, height } = scene.canvas;
     const { duration, black } = TRAVEL[travel.arrival];
     const t = now - travel.start;
-    if (t >= duration * 2 + black) {
-      this.travel = null;
-      return;
-    }
     // 0 is the world as it is, 1 all black.
     let amount: number;
     let center: [number, number];
-    if (t < duration) {
+    if (travel.back) {
+      // Still the old world, which comes back.
+      amount = travel.back.from - (now - travel.back.at) / duration;
+      center = this.playerInScene(ox, oy);
+    } else if (t < duration) {
       scene.drawImage(travel.from, 0, 0);
       amount = t / duration;
       center = travel.center;
-    } else if (t < duration + black) {
-      amount = 1;
-      center = travel.center;
     } else {
-      amount = 1 - (t - duration - black) / duration;
-      center = this.playerInScene(ox, oy);
+      // Black for a moment, and for as long as the new world takes.
+      const comesIn = Math.max(
+        travel.start + duration + black,
+        travel.arrived ?? Infinity,
+      );
+      amount = now < comesIn ? 1 : 1 - (now - comesIn) / duration;
+      center = now < comesIn ? travel.center : this.playerInScene(ox, oy);
+    }
+    if (amount <= 0) {
+      this.travel = null;
+      return;
     }
     if (travel.arrival === "overworld") this.pixelate(amount, width, height);
     else this.iris(amount, center, width, height);
+    const waiting = travel.arrived === null && !travel.back;
+    if (waiting && t > duration + black + LOADING_DELAY_MS) {
+      drawLabel(scene, this.loadingText, width / 2, height / 2 + 4);
+    }
   }
 
   /** Larger and larger blocks of the scene, darker and darker. */

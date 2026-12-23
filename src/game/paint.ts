@@ -98,12 +98,6 @@ export function drawLine(
 ): Pixels {
   const next = pixels.slice();
   const size = sizeOf(next);
-  let { x, y } = from;
-  const dx = Math.abs(to.x - x);
-  const dy = -Math.abs(to.y - y);
-  const sx = x < to.x ? 1 : -1;
-  const sy = y < to.y ? 1 : -1;
-  let err = dx + dy;
   const stamp = (cx: number, cy: number) => {
     for (const offset of brush) {
       const x = cx + offset.x;
@@ -115,9 +109,22 @@ export function drawLine(
       setPixel(next, size, x, y, change(colorAt(next, { x, y })));
     }
   };
+  for (const { x, y } of linePoints(from, to)) stamp(x, y);
+  return next;
+}
+
+/** The points of a line from one to the other (Bresenham), both included. */
+export function linePoints(from: Point, to: Point): Point[] {
+  const points: Point[] = [];
+  let { x, y } = from;
+  const dx = Math.abs(to.x - x);
+  const dy = -Math.abs(to.y - y);
+  const sx = x < to.x ? 1 : -1;
+  const sy = y < to.y ? 1 : -1;
+  let err = dx + dy;
   for (;;) {
-    stamp(x, y);
-    if (x === to.x && y === to.y) break;
+    points.push({ x, y });
+    if (x === to.x && y === to.y) return points;
     const e2 = 2 * err;
     if (e2 >= dy) {
       err += dy;
@@ -127,6 +134,27 @@ export function drawLine(
       err += dx;
       y += sy;
     }
+  }
+}
+
+/**
+ * Flood fills from every pixel along a line, so dragging the fill tool fills
+ * every area it crosses. Returns `pixels` itself if nothing changed.
+ */
+export function fillLine(
+  pixels: Pixels,
+  from: Point,
+  to: Point,
+  color: Rgba,
+  allowed?: Allowed,
+): Pixels {
+  const size = sizeOf(pixels);
+  let next = pixels;
+  for (const { x, y } of linePoints(from, to)) {
+    if (x < 0 || y < 0 || x >= size || y >= size) continue;
+    if (allowed && !allowed(x, y)) continue;
+    // Nothing happens on a pixel that already has the color.
+    next = floodFill(next, { x, y }, color, allowed);
   }
   return next;
 }

@@ -185,15 +185,19 @@ language, open the privacy policy and terms, and log out.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
 mouse wheel to zoom, `T` or `Esc` to go back to play mode. What players can't walk
-on is tinted red.
+on is tinted red. Double-click an empty cell to give it the bottom layer you used last
+from the library. The tool and its settings stay while you go from cell to cell, until
+you close the editor.
 
 **Tile editor:** everything you paint appears in the world right away, for
 everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
-pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. Darken (`K`)
+pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. Dragging
+with fill fills every area it crosses. Darken (`K`)
 and lighten (`L`) are for shadows and light; the top layer also has an eraser (`E`),
 because only it can be transparent. These three have a strength instead of a color,
 and change every pixel once per stroke. Pencil, eraser, darken and lighten each have
-their own brush, round or square and 1 to 16 pixels wide; `[` and `]` make it smaller and larger.
+their own brush, round or square and 1 to 16 pixels wide; `[` and `]` or the scroll
+wheel over the canvas make it smaller and larger.
 Select (`M`) drags out a rectangle; `Ctrl+A` selects everything. Drag the selection to
 move it: on the top layer it leaves a hole, on the bottom layer, which can't have holes,
 the original stays. While something is selected, painting and filling started inside it

@@ -16,6 +16,15 @@
   display: none;
 }
 
+/* Below the world widget at the top left, and above the help at the bottom. */
+.left {
+  top: 116px;
+  right: auto;
+  left: 16px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 180px);
+}
+
 .header {
   display: flex;
   align-items: center;

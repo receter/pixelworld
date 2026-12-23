@@ -7,11 +7,14 @@ import { GameView } from "../game/GameView.ts";
 export function GameCanvas({ client }: { client: GameClient }) {
   const intl = useIntl();
   const ref = useRef<HTMLCanvasElement>(null);
+  const view = useRef<GameView | null>(null);
 
   useEffect(() => {
-    const view = new GameView(ref.current!, client);
-    return () => view.destroy();
+    view.current = new GameView(ref.current!, client);
+    return () => view.current!.destroy();
   }, [client]);
+  const loading = intl.formatMessage({ id: "world.loading" });
+  useEffect(() => view.current?.setLoadingText(loading), [loading, client]);
 
   return (
     <canvas

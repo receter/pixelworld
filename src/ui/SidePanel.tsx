@@ -20,25 +20,30 @@ interface Props {
   badges?: ReactNode[];
   /** Keeps the panel's state, but neither shows it nor listens to keys. */
   hidden?: boolean;
+  /** The world menu hangs on the left, below the world it opened from. */
+  side?: "left" | "right";
   onClose: () => void;
   children: ReactNode;
 }
 
-/** The panel on the right side of edit mode, with a title and a close button. */
+/** A panel at the side of the screen, with a title and a close button. */
 export function SidePanel({
   client,
   label,
   title,
   badges = [],
   hidden = false,
+  side = "right",
   onClose,
   children,
 }: Props) {
   const { formatMessage: t } = useIntl();
 
-  // Tell the camera how much of the screen the panel covers.
+  // Tell the camera how much of the screen the panel covers, which matters
+  // for a selected cell, so only on the right where the editors are.
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
+    if (side === "left") return;
     const panel = ref.current!;
     const update = () => {
       if (panel.hidden) return;
@@ -51,7 +56,7 @@ export function SidePanel({
       observer.disconnect();
       client.setRightInset(0);
     };
-  }, [client]);
+  }, [client, side]);
 
   // Capture phase, so Escape closes the panel before the game sees it (the game
   // would otherwise leave edit mode).
@@ -70,7 +75,7 @@ export function SidePanel({
   return (
     <aside
       ref={ref}
-      className={`${ui.panel} ${styles.panel}`}
+      className={`${ui.panel} ${styles.panel} ${side === "left" ? styles.left : ""}`}
       hidden={hidden}
       aria-label={label}
     >

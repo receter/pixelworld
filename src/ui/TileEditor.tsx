@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import { HITBOX } from "../../shared/movement.ts";
@@ -54,7 +54,7 @@ import ui from "./ui.module.css";
 import { useArmed } from "./useArmed.ts";
 import { useCellSize } from "./useCellSize.ts";
 import { useHistory } from "./useHistory.ts";
-import { usePaintTools } from "./usePaintTools.ts";
+import { type PaintTools, usePaintTools } from "./usePaintTools.ts";
 
 /** How strong a layer is drawn while painting something else above it. */
 const DIMMED = 0.4;
@@ -183,7 +183,33 @@ interface Props {
   worldNames: string[];
 }
 
-export function TileEditor({
+/** What the editor paints in a cell: the origin and empty cells have no hitbox. */
+function viewOf(client: GameClient, cell: Cell, layer: EditLayer) {
+  const tile = client.getTile(cell.x, cell.y);
+  const hitboxOff = isOrigin(cell.x, cell.y)
+    ? "origin"
+    : !tile
+      ? "empty"
+      : null;
+  const view: EditLayer = layer === "hitbox" && hitboxOff ? "bottom" : layer;
+  return { hitboxOff, view } as const;
+}
+
+/**
+ * The tool and its settings stay while the editor is open, from cell to
+ * cell; everything else, undo included, belongs to one cell.
+ */
+export function TileEditor(props: Props) {
+  const { view } = viewOf(props.client, props.cell, props.layer);
+  const tools = usePaintTools(
+    view === "hitbox" ? "mask" : view === "top" ? "transparent" : "opaque",
+    BLOCKED_COLOR,
+  );
+  const { x, y } = props.cell;
+  return <CellEditor key={`${x},${y}`} {...props} tools={tools} />;
+}
+
+function CellEditor({
   client,
   cell,
   tileSize,
@@ -193,13 +219,12 @@ export function TileEditor({
   layer,
   newTopHides,
   worldNames,
-}: Props) {
+  tools,
+}: Props & { tools: PaintTools }) {
   const origin = isOrigin(cell.x, cell.y);
   // The world is the only copy of the tile; there is no separate draft.
   const tile = client.getTile(cell.x, cell.y);
-  // The origin and empty cells have no hitbox to paint.
-  const hitboxOff = origin ? "origin" : !tile ? "empty" : null;
-  const view: EditLayer = layer === "hitbox" && hitboxOff ? "bottom" : layer;
+  const { hitboxOff, view } = viewOf(client, cell, layer);
   /** The hitbox belongs to the bottom layer, also in the library. */
   const pictureLayer: Layer = view === "top" ? "top" : "bottom";
   // An empty cell isn't walkable, but usually should be once it is painted.
@@ -209,10 +234,6 @@ export function TileEditor({
   const item = client.getItemAt(cell.x, cell.y);
   const hideWhenUnder = tile?.top?.hideWhenUnder ?? newTopHides;
   const { formatMessage: t } = useIntl();
-  const tools = usePaintTools(
-    view === "hitbox" ? "mask" : view === "top" ? "transparent" : "opaque",
-    BLOCKED_COLOR,
-  );
   const [libraryName, setLibraryName] = useState("");
   /**
    * The library tile each layer was last painted with, which can be updated
@@ -432,6 +453,15 @@ export function TileEditor({
     setBasedOn({ ...basedOn, [item.layer]: item.id });
     setConfirmUpdate(false);
   };
+  // A double click on this cell while it is empty applies one.
+  useEffect(() => {
+    client.setLibraryTileHandler((target, item) => {
+      if (target.x !== cell.x || target.y !== cell.y) return false;
+      if (!client.getTile(cell.x, cell.y)) loadLibraryTile(item);
+      return true;
+    });
+    return () => client.setLibraryTileHandler(null);
+  });
 
   /** Saves the changes into the library tile this layer is based on. */
   const updateBase = () => {

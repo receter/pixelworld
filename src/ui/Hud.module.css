@@ -1,9 +1,17 @@
 /* The world: its icon is the origin tile. Opens the world menu. */
-.world {
+/* The world widget, and in development the debug info under it. */
+.corner {
   display: flex;
   position: fixed;
   top: 16px;
   left: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.world {
+  display: flex;
   align-items: center;
   gap: 12px;
   cursor: pointer;
@@ -133,6 +141,8 @@
   top: 64px;
   left: 50%;
   transform: translateX(-50%);
+  /* Over the panels, which can reach under them on narrow screens. */
+  z-index: 1;
   box-shadow: var(--hard-shadow);
   border: 2px solid #000;
   padding: 8px 14px;
@@ -159,4 +169,20 @@
   100% {
     opacity: 0;
   }
+}
+
+/* Development only, see DebugInfo. */
+.debug {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  pointer-events: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+}
+
+.debug span {
+  color: var(--ink);
 }

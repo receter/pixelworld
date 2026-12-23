@@ -47,6 +47,7 @@ export function WorldMenu({ client, ui: state }: Props) {
   return (
     <SidePanel
       client={client}
+      side="left"
       label={t({ id: "worldMenu.label" }, { world: world.name })}
       title={world.name}
       badges={[

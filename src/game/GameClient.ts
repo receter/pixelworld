@@ -24,13 +24,21 @@ import {
   type WorldInfo,
   type WorldText,
 } from "../../shared/protocol.ts";
-import { canBuild, type PublicRole, type Role } from "../../shared/worlds.ts";
+import {
+  canBuild,
+  isPortalTarget,
+  isSubworld,
+  type PublicRole,
+  type Role,
+  sameFamily,
+} from "../../shared/worlds.ts";
 import {
   type AnimationContent,
   decodeAnimation,
   encodeAnimation,
   framesOf,
 } from "./animation.ts";
+import { debugStats } from "./debugStats.ts";
 import { footLine, hitboxToPixels } from "./hitbox.ts";
 import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
@@ -203,6 +211,10 @@ const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000];
 const EDIT_INTERVAL_MS = 100;
 /** The profile picture is sent at most this often while it is painted. */
 const AVATAR_INTERVAL_MS = 500;
+/** How long a double click waits for the editor of its cell, in ms. */
+const PENDING_DOUBLE_CLICK_MS = 1000;
+/** How long to wait for the server to say a trip is happening. */
+const DEPART_TIMEOUT_MS = 5000;
 /** Other players jump over distances longer than this, in world pixels. */
 const MAX_GLIDE = 100;
 
@@ -225,6 +237,31 @@ export class GameClient {
   worldName: string;
   /** Called when the player goes to another world, before it is shown. */
   onArrival: ((arrival: Arrival) => void) | null = null;
+  /** Leaving for another world, before its welcome is there. */
+  onDepart: ((arrival: Arrival) => void) | null = null;
+  /** The trip didn't happen after all. */
+  onStay: (() => void) | null = null;
+  /**
+   * Asked for another world and waiting for its welcome. `confirmed` once
+   * the server said it is coming; until then a timer gives up.
+   */
+  private departing: {
+    arrival: Arrival;
+    confirmed: boolean;
+    timer?: number;
+  } | null = null;
+  /**
+   * The open tile editor applies a library tile, see doubleClickCell. It
+   * says false if it is the editor of another cell.
+   */
+  private onLibraryTile: ((cell: Cell, item: LibraryItem) => boolean) | null =
+    null;
+  /** A double click faster than the editor of its cell could open. */
+  private pendingLibraryTile: {
+    cell: Cell;
+    item: LibraryItem;
+    at: number;
+  } | null = null;
   /** Profile pictures of the other players, by id. */
   private readonly avatars = new Map<number, Pixels | null>();
   readonly tiles = new Map<string, Tile>();
@@ -407,19 +444,19 @@ export class GameClient {
 
   /** Where the player was last, or the origin. */
   enterWorld(name: string) {
-    this.flushEdits();
+    this.depart(sameFamily(this.worldName, name) ? "subworld" : "overworld");
     this.send({ t: "enterWorld", world: name });
   }
 
   /** The player goes there once it is made. */
   createWorld(name: string, tileSize: number) {
-    this.flushEdits();
+    this.depart("overworld");
     this.send({ t: "createWorld", name, tileSize });
   }
 
   /** `name` is the part after the dot. */
   createSubworld(name: string) {
-    this.flushEdits();
+    this.depart("subworld");
     this.send({ t: "createSubworld", name });
   }
 
@@ -503,9 +540,11 @@ export class GameClient {
     const ws = new WebSocket(`${protocol}://${location.host}/ws`);
     this.ws = ws;
 
-    ws.onopen = () => ws.send(JSON.stringify(hello));
-    ws.onmessage = (event) =>
+    ws.onopen = () => sendText(ws, JSON.stringify(hello));
+    ws.onmessage = (event) => {
+      if (import.meta.env.DEV) debugStats.received(event.data);
       this.handle(JSON.parse(event.data) as ServerMessage);
+    };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
@@ -563,7 +602,7 @@ export class GameClient {
 
   private send(message: ClientMessage) {
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
+      sendText(this.ws, JSON.stringify(message));
     }
   }
 
@@ -625,13 +664,20 @@ export class GameClient {
           message.by,
         );
       case "editRefused": {
-        this.showToast(message.error);
         const tile = message.tile && decodeTile(message.tile);
         return this.onEditRefused(
           { x: message.x, y: message.y },
           stateOf(tile ?? undefined),
+          message.error,
         );
       }
+      case "travelling":
+        if (!this.departing) this.depart(message.arrival, true);
+        else {
+          this.departing.confirmed = true;
+          window.clearTimeout(this.departing.timer);
+        }
+        return;
       case "playerJoined": {
         const { player } = message;
         this.others.set(player.id, walkerFrom(player));
@@ -720,6 +766,8 @@ export class GameClient {
       case "error":
         this.stopWaiting();
         this.showToast(message.error);
+        // Instead of the world asked for.
+        if (this.departing && !this.departing.confirmed) this.stay();
         // The server didn't have the picture we changed: send all of it.
         if (message.error === "invalidAvatar" && this.avatarSent) {
           this.avatarSent = null;
@@ -755,7 +803,11 @@ export class GameClient {
 
     this.reconnectAttempt = 0;
     // Before anything of the new world is there, so the old one can go away.
-    if (message.arrival) this.onArrival?.(message.arrival);
+    // After a trip we asked for, also if the connection dropped on the way.
+    const arrival = message.arrival ?? this.departing?.arrival ?? null;
+    window.clearTimeout(this.departing?.timer);
+    this.departing = null;
+    if (arrival) this.onArrival?.(arrival);
     this.setWorldName(message.world.name);
     this.tileSize = message.world.tileSize;
     this.tiles.clear();
@@ -854,11 +906,33 @@ export class GameClient {
    * One of our edits wasn't applied: the cell shows what the server has, with
    * ours still on the way, and we stop sending what we had.
    */
-  private onEditRefused(cell: Cell, server: TileState | null) {
+  private onEditRefused(
+    cell: Cell,
+    server: TileState | null,
+    error: ErrorCode,
+  ) {
     const key = tileKey(cell.x, cell.y);
     const edit = this.edits.get(key);
-    if (!edit) return this.showTile(cell, contentOf(server));
-    edit.pending.shift();
+    if (!edit) {
+      this.showToast(error);
+      return this.showTile(cell, contentOf(server));
+    }
+    const refused = edit.pending.shift();
+    // Someone else's edit came first, so ours no longer fit what the server
+    // had (it removed the tile, or the frames we changed). That isn't a
+    // mistake: ours goes out again against what the server has, whole if
+    // the tile is gone, as it did when tiles always went whole.
+    const conflict =
+      error === "invalidTile" &&
+      refused !== undefined &&
+      applyChange(server, refused, this.frameBytes()) === undefined;
+    if (conflict) {
+      this.rebase(key, server, true, true);
+      const still = this.edits.get(key);
+      if (still && still.timer === undefined) this.sendEdit(key);
+      return;
+    }
+    this.showToast(error);
     window.clearTimeout(edit.timer);
     edit.timer = undefined;
     this.rebase(key, server, true, false);
@@ -881,13 +955,19 @@ export class GameClient {
     const frameBytes = this.frameBytes();
     edit.server = server;
     // One that doesn't fit any more will be refused, so it is left out.
-    edit.sent = edit.pending.reduce(
-      (state, change) => applyChange(state, change, frameBytes) ?? state,
-      server,
-    );
-    const next = unsent
-      ? (applyChange(edit.sent, unsent, frameBytes) ?? shown)
-      : edit.sent;
+    let fits = true;
+    edit.sent = edit.pending.reduce((state, change) => {
+      const after = applyChange(state, change, frameBytes);
+      if (after === undefined) fits = false;
+      return after ?? state;
+    }, server);
+    // Then ours stays as it is, to go out again once it is refused.
+    const next =
+      keepUnsent && !fits
+        ? shown
+        : unsent
+          ? (applyChange(edit.sent, unsent, frameBytes) ?? shown)
+          : edit.sent;
     if (foreign) this.showTile(cell, contentOf(next));
     else if (changeBetween(shown, next)) {
       this.putTile(cell, contentOf(next));
@@ -1060,10 +1140,45 @@ export class GameClient {
   }
 
   interact() {
-    if (!this.getInteractionTarget()) return;
+    const target = this.getInteractionTarget();
+    if (!target || this.departing) return;
     this.flushEdits(); // a portal may lead to another world
+    const portal =
+      target.use === "tile" && target.interaction.kind === "portal"
+        ? target.interaction.world
+        : undefined;
+    const here = this.worldName;
+    if (portal === null && isSubworld(here)) this.depart("subworld");
+    else if (portal && isPortalTarget(here, portal)) {
+      this.depart(sameFamily(here, portal) ? "subworld" : "overworld");
+    }
     this.syncPlayer(); // the server finds the target from where we are now
     this.send({ t: "interact" });
+  }
+
+  /**
+   * The old world goes away right away; the new one comes with its welcome,
+   * however long that takes.
+   */
+  private depart(arrival: Arrival, confirmed = false) {
+    if (this.departing) return;
+    this.flushEdits();
+    this.departing = { arrival, confirmed };
+    // A request the server didn't act on would otherwise leave it black.
+    if (!confirmed) {
+      this.departing.timer = window.setTimeout(
+        () => this.stay(),
+        DEPART_TIMEOUT_MS,
+      );
+    }
+    this.onDepart?.(arrival);
+  }
+
+  private stay() {
+    if (!this.departing) return;
+    window.clearTimeout(this.departing.timer);
+    this.departing = null;
+    this.onStay?.();
   }
 
   toggleInventory() {
@@ -1117,6 +1232,45 @@ export class GameClient {
     if (itemView?.view === "placing") this.placeItem(itemView.id, cell);
     // The item editor is only left on purpose, or the drawing would be lost.
     else if (itemView?.view !== "editor") this.select(cell);
+  }
+
+  /**
+   * On an empty cell, gives it the bottom layer used last from the library,
+   * through the tile editor the first click opened, so it can be undone.
+   */
+  doubleClickCell(cell: Cell) {
+    const { mode, world, selected, itemView } = this.ui;
+    if (mode !== "edit" || !canBuild(world?.access ?? null) || itemView) return;
+    const here = selected?.x === cell.x && selected.y === cell.y;
+    if (!here || this.getTile(cell.x, cell.y)) return;
+    const item = this.lastBottomTile();
+    if (item && !this.onLibraryTile?.(cell, item)) {
+      this.pendingLibraryTile = { cell, item, at: performance.now() };
+    }
+  }
+
+  /** The tile editor applies library tiles for a double click with this. */
+  setLibraryTileHandler(
+    handler: ((cell: Cell, item: LibraryItem) => boolean) | null,
+  ) {
+    this.onLibraryTile = handler;
+    const pending = this.pendingLibraryTile;
+    if (!handler || !pending) return;
+    // Only for a moment: a later double click on another cell won't wait.
+    const recent = performance.now() - pending.at < PENDING_DOUBLE_CLICK_MS;
+    if (!recent || handler(pending.cell, pending.item)) {
+      this.pendingLibraryTile = null;
+    }
+  }
+
+  /** Uses not sorted in yet first, then the order the library is in. */
+  private lastBottomTile(): LibraryItem | undefined {
+    const bottom = this.ui.library.filter(({ layer }) => layer === "bottom");
+    for (const id of this.usedTiles.toReversed()) {
+      const item = bottom.find((candidate) => candidate.id === id);
+      if (item) return item;
+    }
+    return bottom[0];
   }
 
   private select(cell: Cell) {
@@ -1336,6 +1490,12 @@ function decodeTile(tile: TileData): TileContent {
     interaction,
     top: top && decodeTop(top),
   };
+}
+
+/** Counted for the debug info in development. */
+function sendText(ws: WebSocket, text: string) {
+  if (import.meta.env.DEV) debugStats.sent(text);
+  ws.send(text);
 }
 
 const decodeAvatar = (avatar: string | null) =>

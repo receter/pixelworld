@@ -41,7 +41,6 @@ export default function App() {
       <Hud client={client} ui={ui} />
       {ui.mode === "edit" && ui.selected && (
         <TileEditor
-          key={`${ui.selected.x},${ui.selected.y}`}
           client={client}
           cell={ui.selected}
           tileSize={ui.world!.tileSize}

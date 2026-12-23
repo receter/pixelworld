@@ -5,6 +5,7 @@ import { canBuild } from "../../shared/worlds.ts";
 import { defaultAvatar } from "../game/avatar.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
 import { Avatar } from "./Avatar.tsx";
+import { DebugInfo } from "./DebugInfo.tsx";
 import styles from "./Hud.module.css";
 import items from "./Items.module.css";
 import ui from "./ui.module.css";
@@ -53,27 +54,30 @@ export function Hud({ client, ui: state }: Props) {
 
   return (
     <>
-      <button
-        className={`${ui.panel} ${styles.world}`}
-        aria-expanded={state.menu === "world"}
-        onClick={() => client.toggleMenu("world")}
-        title={intl.formatMessage({ id: "worldMenu.open" })}
-      >
-        <WorldIcon client={client} tilesVersion={state.tilesVersion} />
-        <span className={styles.worldText}>
-          <strong className={styles.name}>{state.world?.name}</strong>
-          <span className={styles.meta}>
-            ({state.position.x}, {state.position.y})
+      <div className={styles.corner}>
+        <button
+          className={`${ui.panel} ${styles.world}`}
+          aria-expanded={state.menu === "world"}
+          onClick={() => client.toggleMenu("world")}
+          title={intl.formatMessage({ id: "worldMenu.open" })}
+        >
+          <WorldIcon client={client} tilesVersion={state.tilesVersion} />
+          <span className={styles.worldText}>
+            <strong className={styles.name}>{state.world?.name}</strong>
+            <span className={styles.meta}>
+              ({state.position.x}, {state.position.y})
+            </span>
+            <span className={styles.meta}>
+              <span className={styles.online} aria-hidden />
+              <FormattedMessage
+                id="hud.players"
+                values={{ count: state.players.length + 1 }}
+              />
+            </span>
           </span>
-          <span className={styles.meta}>
-            <span className={styles.online} aria-hidden />
-            <FormattedMessage
-              id="hud.players"
-              values={{ count: state.players.length + 1 }}
-            />
-          </span>
-        </span>
-      </button>
+        </button>
+        {import.meta.env.DEV && state.menu === null && <DebugInfo />}
+      </div>
 
       <div
         className={styles.modes}

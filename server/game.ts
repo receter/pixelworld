@@ -831,14 +831,10 @@ export class GameServer {
       at === "origin"
         ? { ...cellCenter(ORIGIN, world.tile_size), dir: client.player!.dir }
         : at;
+    const arrival = sameFamily(from, world.name) ? "subworld" : "overworld";
+    send(client, { t: "travelling", arrival });
     this.leave(client);
-    this.enter(
-      client,
-      world,
-      access,
-      spot,
-      sameFamily(from, world.name) ? "subworld" : "overworld",
-    );
+    this.enter(client, world, access, spot, arrival);
     return world;
   }
 

@@ -23,6 +23,7 @@ import {
   type Allowed,
   brushPixels,
   drawLine,
+  fillLine,
   floodFill,
   isInside,
   type Pixels,
@@ -48,6 +49,15 @@ const ICONS: Record<Tool, IconDefinition> = {
   picker: faEyeDropper,
   select: faSquareDashed,
 };
+
+/** Wheel deltas in pixels, see onWheel. */
+const WHEEL_LINE = 20;
+const WHEEL_PAGE = 400;
+/** How far to turn for one size step: a mouse wheel's notch is more. */
+const WHEEL_STEP = 50;
+const WHEEL_MIN_INTERVAL = 70;
+/** A pause this long (ms) starts a new turn of the wheel. */
+const WHEEL_GESTURE_GAP = 250;
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -121,6 +131,8 @@ export function PaintCanvas({
     at: Point;
     done: Set<number>;
     allowed?: Allowed;
+    /** Dragging the fill tool, and whether it has made its undo step. */
+    fill?: { stepped: boolean };
   } | null>(null);
   /** Dragging out a selection, or moving what is selected or pasted. */
   const drag = useRef<
@@ -203,8 +215,17 @@ export function PaintCanvas({
     tools.rememberColor();
     const before = getPixels();
     if (tool === "fill") {
+      event.currentTarget.setPointerCapture(event.pointerId);
       const pixels = floodFill(before, point, tools.paint, allowed);
-      if (pixels !== before || blank) onPaint(pixels, true);
+      const stepped = pixels !== before || blank;
+      if (stepped) onPaint(pixels, true);
+      // Dragging on fills every area it crosses, in the same undo step.
+      stroke.current = {
+        at: point,
+        done: new Set(),
+        allowed,
+        fill: { stepped },
+      };
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -237,9 +258,17 @@ export function PaintCanvas({
       selecting.select(regionBetween(dragging.from, to));
     }
     if (!current) return;
-    const { at, done, allowed } = current;
+    const { at, done, allowed, fill } = current;
     if (at.x === point.x && at.y === point.y) return;
     current.at = point;
+    if (fill) {
+      const before = getPixels();
+      const pixels = fillLine(before, at, point, tools.paint, allowed);
+      if (pixels === before) return;
+      onPaint(pixels, !fill.stepped);
+      fill.stepped = true;
+      return;
+    }
     // The whole stroke is one undo step, made by its first pixel.
     onPaint(
       drawLine(getPixels(), at, point, brush(), tools.change, done, allowed),
@@ -263,7 +292,7 @@ export function PaintCanvas({
     // By the character, because some layouts need AltGr (Ctrl+Alt) for it.
     if (event.key === "[" || event.key === "]") {
       event.preventDefault();
-      tools.setBrushSize(tools.brush.size + (event.key === "]" ? 1 : -1));
+      tools.stepBrushSize(event.key === "]" ? 1 : -1);
     } else if (mod && event.code === "KeyZ") {
       event.preventDefault();
       if (event.shiftKey) history.redo();
@@ -284,10 +313,48 @@ export function PaintCanvas({
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
+  // The wheel over the canvas changes the brush size: one step per notch of
+  // a mouse wheel; the many small deltas of a trackpad add up to a step.
+  const wheel = useRef({ sum: 0, lastEvent: 0, lastStep: 0 });
+  const onWheel = useEffectEvent((event: WheelEvent) => {
+    // Pinching, sideways swipes and tools without a size are left alone, so
+    // the panel still scrolls.
+    if (!tools.brushTool || event.ctrlKey || event.metaKey) return;
+    if (Math.abs(event.deltaX) > Math.abs(event.deltaY) || !event.deltaY) {
+      return;
+    }
+    event.preventDefault();
+    const unit =
+      event.deltaMode === 1
+        ? WHEEL_LINE
+        : event.deltaMode === 2
+          ? WHEEL_PAGE
+          : 1;
+    const delta = event.deltaY * unit;
+    const state = wheel.current;
+    const pause = event.timeStamp - state.lastEvent > WHEEL_GESTURE_GAP;
+    if (pause || Math.sign(delta) !== Math.sign(state.sum)) state.sum = 0;
+    state.lastEvent = event.timeStamp;
+    state.sum += delta;
+    if (Math.abs(state.sum) < WHEEL_STEP) return;
+    if (event.timeStamp - state.lastStep < WHEEL_MIN_INTERVAL) return;
+    state.lastStep = event.timeStamp;
+    // What is left over is dropped, so a trackpad's momentum adds no steps.
+    state.sum = 0;
+    tools.stepBrushSize(delta < 0 ? 1 : -1);
+  });
+
   // Drawing
 
   const drawContent = useEffectEvent(draw);
   const gridRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    // Not React's onWheel, which can't keep the panel from scrolling.
+    const canvas = gridRef.current!;
+    const listener = (event: WheelEvent) => onWheel(event);
+    canvas.addEventListener("wheel", listener, { passive: false });
+    return () => canvas.removeEventListener("wheel", listener);
+  }, []);
   useEffect(() => {
     const canvas = gridRef.current!;
     const dpr = window.devicePixelRatio || 1;

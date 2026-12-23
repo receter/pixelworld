@@ -33,6 +33,7 @@ export const de: Record<MessageId, string> = {
   "hud.connectGoogle": "Google verbinden",
   "hud.logout": "Abmelden",
   "hud.reconnecting": "Verbindung verloren, verbinde neu…",
+  "world.loading": "Lädt…",
   "hud.world": "Spielwelt",
 
   "help.paint": "<b>Klick</b> auf ein Feld zum Bemalen",
@@ -169,7 +170,7 @@ export const de: Record<MessageId, string> = {
   "editor.brushShape": "Form",
   "editor.round": "Rund",
   "editor.square": "Eckig",
-  "editor.brushHint": "Kleiner [ · Größer ]",
+  "editor.brushHint": "Kleiner [ · Größer ] · Mausrad",
   "editor.brushWidth": "{width} px",
   "editor.strength": "Stärke",
   "editor.recent": "Zuletzt",

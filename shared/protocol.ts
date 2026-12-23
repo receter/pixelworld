@@ -350,6 +350,11 @@ export type ServerMessage =
       tile: TileData | null;
       error: ErrorCode;
     }
+  /**
+   * The player is on their way to another world; its welcome follows. Sent
+   * first, as the welcome can take a while.
+   */
+  | { t: "travelling"; arrival: Arrival }
   | { t: "playerJoined"; player: PlayerState }
   | { t: "playerLeft"; id: number }
   | { t: "playerMoved"; id: number; x: number; y: number; dir: Dir }

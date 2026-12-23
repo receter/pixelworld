@@ -32,6 +32,7 @@ export const en = {
   "hud.connectGoogle": "Connect Google",
   "hud.logout": "Log out",
   "hud.reconnecting": "Connection lost, reconnecting…",
+  "world.loading": "Loading…",
   "hud.world": "Game world",
 
   "help.paint": "<b>Click</b> a cell to paint it",
@@ -168,7 +169,7 @@ export const en = {
   "editor.brushShape": "Shape",
   "editor.round": "Round",
   "editor.square": "Square",
-  "editor.brushHint": "Smaller [ · Larger ]",
+  "editor.brushHint": "Smaller [ · Larger ] · Wheel",
   "editor.brushWidth": "{width} px",
   "editor.strength": "Strength",
   "editor.recent": "Recent",
