@@ -837,7 +837,8 @@ export class Store {
   }
 
   /**
-   * Overwrites the tile with the id `replaces` if it has this name and kind.
+   * Overwrites the tile with the id `replaces` if it has this name. That can
+   * change its kind.
    * Otherwise adds a new one.
    */
   saveLibraryItem(
@@ -868,10 +869,10 @@ export class Store {
       .prepare(
         `UPDATE library SET pixels = ?, frames = ?, fps = ?, walkable = ?,
            hitbox = ?, top_hide = ?, above_pixels = ?, above_frames = ?,
-           above_fps = ?, created_by = ?, created_at = ?
-         WHERE id = ? AND world_id = ? AND name = ? AND layer = ?`,
+           above_fps = ?, created_by = ?, created_at = ?, layer = ?
+         WHERE id = ? AND world_id = ? AND name = ?`,
       )
-      .run(...values, replaces, worldId, name, layer);
+      .run(...values, layer, replaces, worldId, name);
     let id: number | bigint | null = replaces;
     if (Number(updated.changes) === 0) {
       id = this.db

@@ -16,7 +16,7 @@ import {
 } from "../../shared/protocol.ts";
 import { encodeTop, type TileContent } from "../game/GameClient.ts";
 import { encodePixels } from "../game/pixels.ts";
-import type { BasedOn } from "../game/savedTiles.ts";
+import { type BasedOn, sameNamed } from "../game/savedTiles.ts";
 import { onEscape } from "./escape.ts";
 import styles from "./SavedTiles.module.css";
 import panel from "./SidePanel.module.css";
@@ -66,6 +66,8 @@ export function SavedTiles({
 }: Props) {
   const { formatMessage: t } = useIntl();
   const [saving, setSaving] = useState(false);
+  // Nothing left to save, e.g. after undoing the first stroke.
+  if (saving && !tile) setSaving(false);
   const items = library.filter(({ layer }) =>
     simple ? layer !== "top" : filter === "all" || layer === filter,
   );
@@ -321,7 +323,10 @@ function SaveForm({
   const [chosen, setChosen] = useState<LibraryKind>("whole");
   const [confirming, setConfirming] = useArmed(6000);
   const form = useRef<HTMLFormElement>(null);
-  useEffect(() => form.current?.scrollIntoView({ block: "nearest" }), []);
+  useEffect(() => {
+    // Not returned: in newer browsers it is a promise.
+    void form.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   const cancel = useEffectEvent(() => {
     onClose();
     return true;
@@ -330,14 +335,18 @@ function SaveForm({
 
   const choice = !simple && !!tile.top;
   // The simple editor always saves what it shows, which is the whole tile.
-  const kind = simple ? "whole" : tile.top ? chosen : "bottom";
+  const wanted = simple ? "whole" : tile.top ? chosen : "bottom";
   const name = text.trim();
-  const sameName = library.filter(
-    (item) => item.name === name && item.layer === kind,
-  );
-  const overwritten =
-    sameName.find(({ id }) => id === basedOn.bottom || id === basedOn.top) ??
-    sameName.at(0);
+  const overwritten = sameNamed(library, name, wanted, simple, basedOn);
+  // A whole tile stays one, even if there is nothing above now.
+  const kind =
+    wanted === "bottom" && !choice && overwritten?.layer === "whole"
+      ? "whole"
+      : wanted;
+  const oldKind =
+    !simple && overwritten && overwritten.layer !== kind
+      ? overwritten.layer
+      : null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -406,14 +415,20 @@ function SaveForm({
         <FormattedMessage
           id={
             confirming
-              ? "editor.savedOverwriteHint"
+              ? oldKind
+                ? "editor.savedOverwriteKindHint"
+                : "editor.savedOverwriteHint"
               : simple
                 ? "editor.saveHint.simple"
                 : choice
                   ? "editor.saveHint.choice"
                   : "editor.saveHint.ground"
           }
-          values={{ name }}
+          values={{
+            name,
+            old: oldKind && t({ id: `editor.kind.${oldKind}` }),
+            kind: t({ id: `editor.kind.${kind}` }),
+          }}
         />
       </p>
     </form>

@@ -6,8 +6,10 @@ import {
 import {
   type PointerEvent,
   type ReactNode,
+  type Ref,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useState,
 } from "react";
@@ -17,6 +19,7 @@ import { isTyping } from "../game/dom.ts";
 import {
   type Allowed,
   brushPixels,
+  differAt,
   drawLine,
   fillLine,
   floodFill,
@@ -32,7 +35,7 @@ import { SelectionBar } from "./SelectionBar.tsx";
 import ui from "./ui.module.css";
 import type { History } from "./useHistory.ts";
 import type { PaintTools } from "./usePaintTools.ts";
-import { useSelection } from "./useSelection.ts";
+import { type OnPaint, useSelection } from "./useSelection.ts";
 
 /** Wheel deltas in pixels, see onWheel. */
 const WHEEL_LINE = 20;
@@ -67,7 +70,13 @@ const BORDER_PARTS: Side[][] = [
   ["bottom", "right"],
 ];
 
+export interface PaintCanvasHandle {
+  /** Places what is pasted or picked up, before the canvas goes away. */
+  place: () => void;
+}
+
 interface Props {
+  ref?: Ref<PaintCanvasHandle>;
   tools: PaintTools;
   /** Width and height of what is painted, in pixels. */
   tileSize: number;
@@ -77,8 +86,9 @@ interface Props {
   blank: boolean;
   /** Read when painting: a stroke can be faster than React renders. */
   getPixels: () => Pixels;
-  /** `newStep` is false for everything that belongs to the previous undo step. */
-  onPaint: (pixels: Pixels, newStep: boolean) => void;
+  /** Other pictures that are painted with it, such as all frames at once. */
+  getOthers?: () => Pixels[];
+  onPaint: OnPaint;
   /** The color to pick at a point, which can be on the border. */
   colorAt: (point: Point) => Rgba | null;
   /** Draws the pixels starting at 1, 1 and the border around them. */
@@ -96,11 +106,13 @@ interface Props {
 
 /** A large grid to paint on, with a one pixel border around it, and undo under it. */
 export function PaintCanvas({
+  ref,
   tools,
   tileSize,
   cellSize,
   blank,
   getPixels,
+  getOthers,
   onPaint,
   colorAt,
   draw,
@@ -113,10 +125,10 @@ export function PaintCanvas({
   const { formatMessage: t } = useIntl();
   const { tool } = tools;
   const [hover, setHover] = useState<Point | null>(null);
-  /** The stroke being painted: where it is, and the pixels it has changed. */
+  /** The stroke being painted: where it is, and the pixels it has covered. */
   const stroke = useRef<{
     at: Point;
-    done: Set<number>;
+    touched: Set<number>;
     allowed?: Allowed;
     /** Dragging the fill tool, and whether it has made its undo step. */
     fill?: { stepped: boolean };
@@ -135,6 +147,7 @@ export function PaintCanvas({
     onPaint,
   });
   const { selection, floating } = selecting;
+  useImperativeHandle(ref, () => ({ place: selecting.place }));
 
   const { size: brushSize, shape: brushShape } = tools.brush;
   const brush = () => brushPixels(brushSize, brushShape);
@@ -163,6 +176,11 @@ export function PaintCanvas({
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { kind: "move", from, start: { x: start.x, y: start.y } };
   };
+
+  /** Whether a fill makes a difference, also where it isn't shown. */
+  const changes = (before: Pixels, after: Pixels, touched: Set<number>) =>
+    after !== before ||
+    !!getOthers?.().some((other) => differAt(other, after, touched));
 
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     const { point, onTile } = pointAt(event);
@@ -201,26 +219,27 @@ export function PaintCanvas({
     const allowed = selecting.allowedFrom(point);
     tools.rememberColor();
     const before = getPixels();
+    const touched = new Set<number>();
     if (tool === "fill") {
       event.currentTarget.setPointerCapture(event.pointerId);
-      const pixels = floodFill(before, point, tools.paint, allowed);
-      const stepped = pixels !== before || blank;
-      if (stepped) onPaint(pixels, true);
+      const pixels = floodFill(before, point, tools.paint, touched, allowed);
+      const stepped = blank || changes(before, pixels, touched);
+      if (stepped) onPaint(pixels, true, touched);
       // Dragging on fills every area it crosses, in the same undo step.
       stroke.current = {
         at: point,
-        done: new Set(),
+        touched,
         allowed,
         fill: { stepped },
       };
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    const done = new Set<number>();
-    stroke.current = { at: point, done, allowed };
+    stroke.current = { at: point, touched, allowed };
     onPaint(
-      drawLine(before, point, point, brush(), tools.change, done, allowed),
+      drawLine(before, point, point, brush(), tools.change, touched, allowed),
       true,
+      touched,
     );
   };
 
@@ -245,21 +264,22 @@ export function PaintCanvas({
       selecting.select(regionBetween(dragging.from, to));
     }
     if (!current) return;
-    const { at, done, allowed, fill } = current;
+    const { at, touched, allowed, fill } = current;
     if (at.x === point.x && at.y === point.y) return;
     current.at = point;
     if (fill) {
       const before = getPixels();
-      const pixels = fillLine(before, at, point, tools.paint, allowed);
-      if (pixels === before) return;
-      onPaint(pixels, !fill.stepped);
+      const pixels = fillLine(before, at, point, tools.paint, touched, allowed);
+      if (!changes(before, pixels, touched)) return;
+      onPaint(pixels, !fill.stepped, touched);
       fill.stepped = true;
       return;
     }
     // The whole stroke is one undo step, made by its first pixel.
     onPaint(
-      drawLine(getPixels(), at, point, brush(), tools.change, done, allowed),
+      drawLine(getPixels(), at, point, brush(), tools.change, touched, allowed),
       false,
+      touched,
     );
   };
 

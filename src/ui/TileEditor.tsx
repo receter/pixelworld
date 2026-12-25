@@ -4,7 +4,7 @@ import {
   faCircleInfo,
   faTrashCan,
 } from "@fortawesome/sharp-solid-svg-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import { HITBOX } from "../../shared/movement.ts";
@@ -22,7 +22,7 @@ import {
   framesOf,
   paintEveryFrame,
 } from "../game/animation.ts";
-import type { EditorMode } from "../game/editorMode.ts";
+import { type EditorMode, paintedLayer } from "../game/editorMode.ts";
 import type {
   Cell,
   EditLayer,
@@ -58,7 +58,7 @@ import { useEditorMode, useEditorTips } from "./editorMode.ts";
 import { Fold } from "./Fold.tsx";
 import { InteractionOptions } from "./InteractionOptions.tsx";
 import { LayerSwitch, LayerTabs } from "./LayerTabs.tsx";
-import { PaintCanvas } from "./PaintCanvas.tsx";
+import { PaintCanvas, type PaintCanvasHandle } from "./PaintCanvas.tsx";
 import { type KindFilter, SavedTiles } from "./SavedTiles.tsx";
 import panel from "./SidePanel.module.css";
 import { SidePanel } from "./SidePanel.tsx";
@@ -71,6 +71,7 @@ import { useArmed } from "./useArmed.ts";
 import { useCellSize } from "./useCellSize.ts";
 import { useHistory } from "./useHistory.ts";
 import { type PaintTools, usePaintTools } from "./usePaintTools.ts";
+import type { OnPaint } from "./useSelection.ts";
 import { type Walk, WalkOptions } from "./WalkOptions.tsx";
 
 /** How strong a layer is drawn while painting something else above it. */
@@ -178,12 +179,7 @@ function viewOf(
   const tile = client.getTile(cell.x, cell.y);
   const origin = isOrigin(cell.x, cell.y);
   const off = !tile ? "empty" : origin ? "origin" : null;
-  let view = layer;
-  // An empty cell starts with the ground, and the origin has no solid area.
-  if (!tile || (origin && layer === "hitbox")) view = "bottom";
-  // Simple only shows the layer above where there is one.
-  else if (mode === "simple" && !(layer === "top" && tile.top)) view = "bottom";
-  return { off, view } as const;
+  return { off, view: paintedLayer(tile, origin, layer, mode) } as const;
 }
 
 /** The sections that can be opened. */
@@ -279,11 +275,12 @@ function CellEditor({
     name: string;
     kind: LibraryKind;
   } | null>(null);
-  /** A saved tile that replaced what was painted, which undo brings back. */
+  /** The saved tile that replaced what was painted, if it was the last step. */
   const [replacedBy, setReplacedBy] = useState<number | null>(null);
   const [confirmRemove, setConfirmRemove] = useArmed(5000);
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
+  const canvasRef = useRef<PaintCanvasHandle>(null);
   /** The frame being painted, per layer. */
   const [frames, setFrames] = useState<Record<Layer, number>>({
     bottom: 0,
@@ -334,17 +331,11 @@ function CellEditor({
     (step) => {
       client.editTile(cell, step.content);
       setBasedOn(step.basedOn);
+      setReplacedBy(null);
     },
   );
-  // Until the tile changes again or that step is undone.
-  const replacedItem = library.find(({ id }) => id === replacedBy);
   const replaced =
-    replacedItem &&
-    [basedOn.bottom, basedOn.top].includes(replacedItem.id) &&
-    matches(replacedItem) &&
-    history.canUndo
-      ? replacedItem
-      : null;
+    (history.canUndo && library.find(({ id }) => id === replacedBy)) || null;
   // Another player changed this tile: undoing would wipe out their work.
   if (selectedChanges !== seenChanges) {
     setSeenChanges(selectedChanges);
@@ -370,6 +361,7 @@ function CellEditor({
 
   const edit = (content: TileContent, undoStep = true) => {
     if (undoStep) history.addStep();
+    setReplacedBy(null);
     // The layer chosen for other cells may only now be there in this one:
     // stay on the one being painted.
     if (layer !== view) client.setLayer(view, false);
@@ -381,12 +373,23 @@ function CellEditor({
     undoStep = true,
   ) => edit({ ...contentOrNew(), ...changes }, undoStep);
 
+  // What is being moved can't stay: the other mode has its own canvas, and the
+  // solid area is no picture.
+  const changeMode = (next: EditorMode) => {
+    canvasRef.current?.place();
+    setMode(next);
+  };
+  const changeLayer = (next: EditLayer) => {
+    if (next === "hitbox") canvasRef.current?.place();
+    client.setLayer(next);
+  };
+
   const changeWalk = (next: Walk) => {
     if (next === "partly") {
       if (simple || !tile) return;
       // The solid area is painted on its tab: added to what is free, or freed
       // from what is all solid.
-      client.setLayer("hitbox");
+      changeLayer("hitbox");
       tools.setTool(walk === "bump" ? "eraser" : "pencil");
       return;
     }
@@ -485,9 +488,9 @@ function CellEditor({
       ({ id }) => id === basedOn.bottom || id === basedOn.top,
     );
     const lost = replacesWork(before, item, bases, origin, simple);
-    setReplacedBy(lost ? item.id : null);
     setFrames({ bottom: 0, top: 0 });
     edit(withSaved(contentOrNew(), item, origin, simple));
+    setReplacedBy(lost ? item.id : null);
     client.useLibraryTile(item.id);
     setBasedOn(basedOnNext(basedOn, item, simple));
   };
@@ -509,21 +512,27 @@ function CellEditor({
   // Painting
 
   // Simple shows no frames, so what is painted there shows in all of them.
-  const painted = (picture: Picture, pixels: Pixels) =>
+  const painted = (
+    picture: Picture,
+    pixels: Pixels,
+    touched: ReadonlySet<number>,
+  ) =>
     simple
-      ? paintEveryFrame(picture, pixels)
+      ? paintEveryFrame(picture, pixels, touched)
       : withFrame(picture, frame, pixels);
+  const otherFrames = () =>
+    (simple && currentPicture()?.animation?.frames) || [];
 
-  const paint = (pixels: Pixels, undoStep: boolean) => {
+  const paint: OnPaint = (pixels, undoStep, touched) => {
     if (view === "hitbox") return change(pixelsToHitbox(pixels), undoStep);
     const content = contentOrNew();
     if (view === "bottom") {
-      return change(painted(content, pixels), undoStep);
+      return change(painted(content, pixels, touched), undoStep);
     }
     const top = content.top
       ? topContent(content.top)
       : { pixels, hideWhenUnder: newTopHides, animation: null };
-    change({ top: { ...top, ...painted(top, pixels) } }, undoStep);
+    change({ top: { ...top, ...painted(top, pixels, touched) } }, undoStep);
   };
 
   /** The color of a pixel of this tile or, outside of it, of a neighboring one. */
@@ -566,11 +575,13 @@ function CellEditor({
 
   const canvas = (
     <PaintCanvas
+      ref={canvasRef}
       tools={tools}
       tileSize={tileSize}
       cellSize={cellSize}
       blank={view === "top" ? !tile?.top : !tile}
       getPixels={currentPixels}
+      getOthers={otherFrames}
       onPaint={paint}
       colorAt={worldColorAt}
       draw={(ctx) =>
@@ -623,7 +634,7 @@ function CellEditor({
               <FormattedMessage id="editor.origin" />
             </span>
           )}
-          <ModeSwitch mode={mode} onChange={setMode} />
+          <ModeSwitch mode={mode} onChange={changeMode} />
         </>
       }
       onClose={() => client.closeEditor()}
@@ -678,7 +689,7 @@ function CellEditor({
             </div>
             <button
               className={`${ui.button} ${ui.tool}`}
-              onClick={() => setMode("advanced")}
+              onClick={() => changeMode("advanced")}
             >
               <FormattedMessage id="editor.moreShow" />
             </button>
@@ -688,12 +699,7 @@ function CellEditor({
         {simple ? (
           <div className={styles.body}>
             <div className={styles.canvas} style={{ width: canvasWidth }}>
-              {tile?.top && (
-                <LayerSwitch
-                  layer={view}
-                  onChange={(next) => client.setLayer(next)}
-                />
-              )}
+              {tile?.top && <LayerSwitch layer={view} onChange={changeLayer} />}
               {canvas}
             </div>
             <div className={styles.side}>
@@ -717,11 +723,7 @@ function CellEditor({
         ) : (
           <>
             <div>
-              <LayerTabs
-                layer={view}
-                off={off}
-                onChange={(next) => client.setLayer(next)}
-              />
+              <LayerTabs layer={view} off={off} onChange={changeLayer} />
               <div className={`${styles.body} ${styles.layerBox}`}>
                 <div className={styles.canvas} style={{ width: canvasWidth }}>
                   <ToolButtons tools={tools} />

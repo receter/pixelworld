@@ -5,6 +5,7 @@ import type {
   Animation,
   Layer,
   LibraryItem,
+  LibraryKind,
   TopLayer,
 } from "../../shared/protocol.ts";
 import {
@@ -133,4 +134,31 @@ export function basedOnNext(
   if (layer === "top")
     return { bottom: whole ? null : basedOn.bottom, top: id };
   return { bottom: id, top: whole || all ? null : basedOn.top };
+}
+
+/**
+ * The saved tile that saving as `kind` under this name overwrites: one with a
+ * layer in common, because ground and above tiles that belong together can have
+ * the same name. The simple editor doesn't show above tiles, so never those.
+ */
+export function sameNamed(
+  library: LibraryItem[],
+  name: string,
+  kind: LibraryKind,
+  simple: boolean,
+  basedOn: BasedOn,
+): LibraryItem | undefined {
+  const named = library.filter(
+    ({ name: other, layer }) =>
+      other === name &&
+      (layer === kind ||
+        layer === "whole" ||
+        (kind === "whole" && !(simple && layer === "top"))),
+  );
+  const sameKind = named.filter(({ layer }) => layer === kind);
+  const candidates = sameKind.length ? sameKind : named;
+  return (
+    candidates.find(({ id }) => id === basedOn.bottom || id === basedOn.top) ??
+    candidates.at(0)
+  );
 }

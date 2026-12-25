@@ -3,12 +3,14 @@ import {
   type Arrival,
   type Dir,
   DIR_DELTA,
+  isOrigin,
   type Side,
 } from "../../shared/protocol.ts";
 import { canvasAt } from "./animation.ts";
 import { debugStats } from "./debugStats.ts";
 import { isTyping } from "./dom.ts";
 import { Dust } from "./dust.ts";
+import { paintedLayer, readEditorMode } from "./editorMode.ts";
 import {
   type Cell,
   type GameClient,
@@ -976,8 +978,16 @@ export class GameView {
     const { me, tiles, tileSize } = this.client;
     const { layer, selected, tilesVersion } = this.client.getSnapshot();
     // While painting a roof it has to be visible, even from inside the house.
-    const under =
-      me && !(selected && layer === "top") ? cellAt(me, tileSize) : null;
+    const paintsTop =
+      selected &&
+      layer === "top" &&
+      paintedLayer(
+        this.client.getTile(selected.x, selected.y),
+        isOrigin(selected.x, selected.y),
+        layer,
+        readEditorMode(),
+      ) === "top";
+    const under = me && !paintsTop ? cellAt(me, tileSize) : null;
     const keyOf = (cell: Cell | null) => cell && tileKey(cell.x, cell.y);
     const key = `${tilesVersion} ${keyOf(under)} ${keyOf(selected)}`;
     if (this.roof.for !== key) {

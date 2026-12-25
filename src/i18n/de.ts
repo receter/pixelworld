@@ -398,6 +398,8 @@ export const de: Record<MessageId, string> = {
   "editor.savedWhat": "Was gespeichert wird",
   "editor.savedOverwriteHint":
     "„{name}“ gibt es schon. Noch einmal klicken überschreibt es für alle. Felder, die schon damit bemalt sind, bleiben gleich.",
+  "editor.savedOverwriteKindHint":
+    "„{name}“ gibt es schon als „{old}“. Noch einmal klicken ersetzt es für alle durch „{kind}“. Felder, die schon damit bemalt sind, bleiben gleich.",
   "editor.saveHint.simple":
     "Speichert das ganze Feld, wie du es siehst. Alle, die in dieser Welt bauen, können es verwenden.",
   "editor.saveHint.choice":

@@ -1,7 +1,9 @@
 import { type Rgba, TRANSPARENT } from "./pixels.ts";
 
 // Pure painting operations on square RGBA buffers. Each returns a new buffer.
-// Painting replaces pixels including their alpha; only pasting blends.
+// Painting replaces pixels including their alpha; only pasting blends. Each also
+// adds the indexes of the pixels it covers to `touched`, even if they already
+// looked like that.
 
 export type Pixels = Uint8ClampedArray<ArrayBuffer>;
 export type Point = { x: number; y: number };
@@ -84,8 +86,8 @@ export function brushPixels(size: number, shape: BrushShape): Point[] {
 
 /**
  * Changes the pixels along a line (Bresenham) with a brush, so fast strokes
- * don't leave gaps. Skips the ones in `done` and adds the others: within one
- * stroke, every pixel changes only once.
+ * don't leave gaps. Skips the ones already in `touched`: within one stroke, every
+ * pixel changes only once.
  */
 export function drawLine(
   pixels: Pixels,
@@ -93,7 +95,7 @@ export function drawLine(
   to: Point,
   brush: Point[],
   change: (color: Rgba) => Rgba,
-  done: Set<number>,
+  touched: Set<number>,
   allowed?: Allowed,
 ): Pixels {
   const next = pixels.slice();
@@ -104,8 +106,9 @@ export function drawLine(
       const y = cy + offset.y;
       const inside = x >= 0 && y >= 0 && x < size && y < size;
       const index = y * size + x;
-      if (!inside || done.has(index) || (allowed && !allowed(x, y))) continue;
-      done.add(index);
+      if (!inside || touched.has(index) || (allowed && !allowed(x, y)))
+        continue;
+      touched.add(index);
       setPixel(next, size, x, y, change(colorAt(next, { x, y })));
     }
   };
@@ -139,13 +142,14 @@ export function linePoints(from: Point, to: Point): Point[] {
 
 /**
  * Flood fills from every pixel along a line, so dragging the fill tool fills
- * every area it crosses. Returns `pixels` itself if nothing changed.
+ * every area it crosses, each once. Returns `pixels` itself if nothing changed.
  */
 export function fillLine(
   pixels: Pixels,
   from: Point,
   to: Point,
   color: Rgba,
+  touched: Set<number>,
   allowed?: Allowed,
 ): Pixels {
   const size = sizeOf(pixels);
@@ -153,30 +157,35 @@ export function fillLine(
   for (const { x, y } of linePoints(from, to)) {
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
     if (allowed && !allowed(x, y)) continue;
-    // Nothing happens on a pixel that already has the color.
-    next = floodFill(next, { x, y }, color, allowed);
+    next = floodFill(next, { x, y }, color, touched, allowed);
   }
   return next;
 }
 
-/** Flood fills the 4-connected area of the same color as `start`. */
+/**
+ * Flood fills the 4-connected area of the same color as `start`, except for
+ * what is already in `touched`. Returns `pixels` itself if nothing changed.
+ */
 export function floodFill(
   pixels: Pixels,
   start: Point,
   color: Rgba,
+  touched: Set<number>,
   allowed?: Allowed,
 ): Pixels {
   const size = sizeOf(pixels);
   const target = colorAt(pixels, start);
-  if (sameColor(target, color)) return pixels;
 
+  // Also walks an area that has the color already, to know what it covers.
   const next = pixels.slice();
   const stack: Point[] = [start];
   while (stack.length) {
     const { x, y } = stack.pop()!;
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
-    if (allowed && !allowed(x, y)) continue;
+    const index = y * size + x;
+    if (touched.has(index) || (allowed && !allowed(x, y))) continue;
     if (!sameColor(colorAt(next, { x, y }), target)) continue;
+    touched.add(index);
     setPixel(next, size, x, y, color);
     stack.push(
       { x: x + 1, y },
@@ -185,7 +194,17 @@ export function floodFill(
       { x, y: y - 1 },
     );
   }
-  return next;
+  return sameColor(target, color) ? pixels : next;
+}
+
+/** Whether they look different at one of these pixels. */
+export function differAt(a: Pixels, b: Pixels, indexes: Iterable<number>) {
+  for (const index of indexes) {
+    for (let i = index * 4; i < index * 4 + 4; i++) {
+      if (a[i] !== b[i]) return true;
+    }
+  }
+  return false;
 }
 
 /** The pixels in a region, which has to be inside them. */
@@ -205,7 +224,12 @@ export function cropPixels(pixels: Pixels, region: Region): Picture {
  * opaque it is, so its transparent parts leave what is there. What falls
  * outside the pixels is left out.
  */
-export function pastePicture(pixels: Pixels, picture: Picture, at: Point) {
+export function pastePicture(
+  pixels: Pixels,
+  picture: Picture,
+  at: Point,
+  touched: Set<number>,
+): Pixels {
   const size = sizeOf(pixels);
   const next = pixels.slice();
   const { width, height } = picture;
@@ -218,6 +242,7 @@ export function pastePicture(pixels: Pixels, picture: Picture, at: Point) {
       const to = (y * size + x) * 4;
       const alpha = picture.pixels[from + 3] / 255;
       if (alpha === 0) continue;
+      touched.add(y * size + x);
       const below = (next[to + 3] / 255) * (1 - alpha);
       const total = alpha + below;
       for (let c = 0; c < 3; c++) {
@@ -231,12 +256,18 @@ export function pastePicture(pixels: Pixels, picture: Picture, at: Point) {
 }
 
 /** Makes a region of the pixels transparent. */
-export function clearRegion(pixels: Pixels, region: Region): Pixels {
+export function clearRegion(
+  pixels: Pixels,
+  region: Region,
+  touched: Set<number>,
+): Pixels {
   const size = sizeOf(pixels);
   const next = pixels.slice();
-  for (let row = region.y; row < region.y + region.height; row++) {
-    const start = (row * size + region.x) * 4;
-    next.fill(0, start, start + region.width * 4);
+  for (let y = region.y; y < region.y + region.height; y++) {
+    for (let x = region.x; x < region.x + region.width; x++) {
+      touched.add(y * size + x);
+      setPixel(next, size, x, y, TRANSPARENT);
+    }
   }
   return next;
 }

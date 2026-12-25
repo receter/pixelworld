@@ -54,13 +54,24 @@ export function scaleRange({ width, height }: Picture, tileSize: number) {
   return { min: 1 / side, max: Math.max(1, (MAX_TILES * tileSize) / side) };
 }
 
+/**
+ * `newStep` is false for everything that belongs to the previous undo step.
+ * `touched` are the indexes of the pixels painted in this stroke, also those
+ * that already looked like that.
+ */
+export type OnPaint = (
+  pixels: Pixels,
+  newStep: boolean,
+  touched: ReadonlySet<number>,
+) => void;
+
 interface Options {
   tileSize: number;
   mode: PaintMode;
   /** What is painted, e.g. a layer: a cut out part only goes back there. */
   target: string;
   getPixels: () => Pixels;
-  onPaint: (pixels: Pixels, newStep: boolean) => void;
+  onPaint: OnPaint;
 }
 
 /**
@@ -92,10 +103,12 @@ export function useSelection({
   const whole = { x: 0, y: 0, width: tileSize, height: tileSize };
 
   const place = () => {
-    if (!moving) return;
+    if (!moving || !active) return;
     // Something cut out and placed is one undo step with the cutting.
     const newStep = !moving.from?.cut;
-    onPaint(pastePicture(getPixels(), moving.picture, moving), newStep);
+    const touched = new Set<number>();
+    const pixels = pastePicture(getPixels(), moving.picture, moving, touched);
+    onPaint(pixels, newStep, touched);
     setMoving(null);
     setSelection(clipRegion(moving, tileSize));
   };
@@ -105,7 +118,9 @@ export function useSelection({
     if (!moving) return;
     const { from, original } = moving;
     if (from?.cut && from.target === target) {
-      onPaint(pastePicture(getPixels(), original, from), false);
+      const touched = new Set<number>();
+      const pixels = pastePicture(getPixels(), original, from, touched);
+      onPaint(pixels, false, touched);
     }
     setMoving(null);
     if (from) {
@@ -114,12 +129,17 @@ export function useSelection({
     }
   };
 
+  const clear = (region: Region) => {
+    const touched = new Set<number>();
+    onPaint(clearRegion(getPixels(), region, touched), true, touched);
+  };
+
   /** Lifts the selection to move it. Only a transparent layer gets a hole. */
   const pickUp = (): Floating | null => {
     if (!selection) return null;
     const picture = cropPixels(getPixels(), selection);
     const cut = mode === "transparent";
-    if (cut) onPaint(clearRegion(getPixels(), selection), true);
+    if (cut) clear(selection);
     const { x, y } = selection;
     const lifted = floating(picture, 1, { x, y }, { x, y, cut, target });
     setMoving(lifted);
@@ -138,7 +158,7 @@ export function useSelection({
 
   const deleteSelected = () => {
     if (mode !== "transparent" || !selection) return;
-    onPaint(clearRegion(getPixels(), selection), true);
+    clear(selection);
   };
 
   const setScale = (scale: number) => {

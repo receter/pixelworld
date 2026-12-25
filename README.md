@@ -262,8 +262,9 @@ replaces only what it has. In Simple it always replaces the whole tile, above ti
 aren't shown, and saving always keeps the whole tile. If that replaced something you
 painted, Undo brings it back. The saved tile a tile comes from has a gold border; once you
 change the tile, **Update** in Advanced saves the changes into it. That, like saving under
-a name that exists, asks first and changes it for everyone; tiles already painted with it
-stay the same.
+a name that exists, asks first and changes it for everyone, even if it was another kind;
+only a ground and an above tile can share a name. Tiles already painted with it stay the
+same.
 
 **Items:** "Manage world items" in edit mode opens the items of the world. There you draw them,
 as large as a tile and see-through where you don't paint, and choose whether players

@@ -390,6 +390,8 @@ export const en = {
   "editor.savedWhat": "What to save",
   "editor.savedOverwriteHint":
     "“{name}” already exists. Click again to overwrite it for everyone. Tiles already painted with it stay the same.",
+  "editor.savedOverwriteKindHint":
+    "“{name}” already exists as “{old}”. Click again to replace it with “{kind}” for everyone. Tiles already painted with it stay the same.",
   "editor.saveHint.simple":
     "Saves the whole tile as you see it. Everyone who builds in this world can use it.",
   "editor.saveHint.choice":
