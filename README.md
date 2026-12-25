@@ -160,10 +160,10 @@ for a few seconds, or until the player who triggered it presses `Esc`. Mouse
 wheel or `+`/`-` zooms, `T` switches to edit mode.
 
 **Worlds:** the box at the top left is the world you are in; its icon is the world's
-origin tile. It opens the world menu: who is online, the world's subworlds, the other
+origin tile. It opens the world menu: what you may do there, who is online, the world's subworlds ("areas" in the game), the other
 worlds you can enter, and a new world of your own. A world is private until its owner
-makes it public, and "Everyone can" decides whether everyone may only play or also
-build. Under Access the owner and admins give players rights, admin, builder, player or
+makes it public, and under Sharing they decide whether everyone may only explore or also
+build. There the owner and admins also give players rights, admin, builder, visitor or
 blocked, which count in all subworlds too; only the owner makes admins. `world1` is
 always public, everyone can build there at first, and it belongs to the first player.
 Who may not enter a world, or is blocked in `world1`, lands in `world1` or else in a

@@ -74,7 +74,9 @@ export default function App() {
         />
       )}
       {ui.menu === "account" && <MainMenu client={client} ui={ui} />}
-      {ui.menu === "world" && <WorldMenu client={client} ui={ui} />}
+      {ui.menu === "world" && (
+        <WorldMenu key={ui.world?.name} client={client} ui={ui} />
+      )}
     </>
   );
 }

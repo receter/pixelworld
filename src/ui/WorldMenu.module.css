@@ -1,36 +1,159 @@
-.menu {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: min(380px, calc(100vw - 68px));
-}
+/* The world menu's header and pages. The panel itself is SidePanel's left. */
 
-.tabs {
+.titles {
   display: flex;
-  gap: 4px;
-}
-
-.tab {
   flex: 1;
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.headText {
-  display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 15px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.headText small {
+.titles h2 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.25;
+}
+
+.titles small {
   color: var(--muted);
   font-size: 12px;
+}
+
+.square {
+  flex: none;
+  padding: 0;
+  width: 36px;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px;
+  overflow: auto;
+}
+
+/* Easier to hit than in the editors, where space is scarce. */
+.page button,
+.page select,
+.page .toolbar input {
+  min-height: 36px;
+}
+
+.hint,
+.note,
+.error {
+  margin: 0;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.error,
+.rowText .error {
+  color: #ff9b80;
+}
+
+.note {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+/* What the player may do here, and who may come in. */
+
+.status {
+  border: 2px solid var(--line);
+  background: var(--panel-raised);
+}
+
+.statusRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.statusRow + .statusRow {
+  border-top: 2px solid var(--line);
+}
+
+.statusRow button {
+  background: var(--panel);
+}
+
+.statusText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.statusText small {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.rights,
+.visibility {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  border: 2px solid transparent;
+  width: 32px;
+  height: 32px;
+}
+
+.rights {
+  border-color: #000;
+  background: var(--green);
+  color: #0d1a06;
+}
+
+.rights.owner,
+.rights.admin {
+  background: var(--gold);
+  color: #1d1600;
+}
+
+.rights.player {
+  background: #6ac0e0;
+  color: #08202a;
+}
+
+.visibility {
+  color: var(--gold);
+  font-size: 18px;
+}
+
+.public {
+  color: var(--green);
+}
+
+.players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+  list-style: none;
+}
+
+.players li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px solid var(--line);
+  background: var(--panel-raised);
+  padding: 4px 10px 4px 4px;
+}
+
+.players small {
+  color: var(--muted);
 }
 
 .details {
@@ -38,7 +161,9 @@
   grid-template-columns: auto 1fr;
   gap: 6px 16px;
   margin: 0;
-  font-size: 13px;
+  border-top: 2px solid var(--line);
+  padding-top: 14px;
+  font-size: 12px;
 }
 
 .details dt {
@@ -47,98 +172,270 @@
 
 .details dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
-.players,
-.worlds,
-.members {
+/* Rows of worlds, areas and people. */
+
+.list {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin: 0;
   padding: 0;
-  max-height: 220px;
-  overflow: auto;
   list-style: none;
 }
 
-.players li {
+.list li {
   display: flex;
   align-items: center;
   gap: 10px;
-  /* Room for the picture's shadow. */
-  padding: 0 2px 2px 0;
-  font-size: 13px;
-}
-
-.worlds li,
-.members li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   border: 2px solid var(--line);
   background: var(--panel-raised);
-  padding: 6px 8px;
+  padding: 6px 8px 6px 10px;
+  min-height: 52px;
 }
 
-.worldName {
+.list .current {
+  border-color: var(--gold);
+}
+
+.rowText {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.worldName small {
+.rowText small {
   color: var(--muted);
   font-size: 11px;
 }
 
-.here {
+.here,
+.instead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
   color: var(--gold);
+  font-weight: 700;
   font-size: 12px;
 }
 
-.portalsOnly {
-  color: var(--muted);
-  font-size: 12px;
+.instead {
+  color: var(--soft);
+  font-weight: 400;
 }
 
-.create {
+/* Finding and adding. */
+
+.toolbar {
   display: flex;
   gap: 6px;
 }
 
-.create input {
+.toolbar > input,
+.search {
   flex: 1;
   min-width: 0;
 }
 
+.search,
 .prefixed {
   display: flex;
+  align-items: center;
+  padding-block: 0;
+  color: var(--muted);
+}
+
+.search {
+  gap: 8px;
+}
+
+.search input,
+.prefixed input {
   flex: 1;
+  outline: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  min-width: 0;
+  min-height: 34px;
+  color: var(--ink);
+}
+
+.search:focus-within,
+.prefixed:focus-within {
+  border-color: var(--gold);
+}
+
+.addArea {
+  border-style: dashed;
+  background: none;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid var(--gold);
+  background: var(--panel-raised);
+  padding: 12px;
+}
+
+.form h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.form > label,
+.form legend,
+.add label {
+  padding: 0;
+  font-weight: 700;
+}
+
+.form button:not(:last-child) {
+  background: var(--panel);
+}
+
+.formButtons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.add {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Choices as cards; the radio button of a tile size is its card. */
+
+.sizes,
+.choices {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.sizes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sizes legend {
+  margin-bottom: 6px;
+}
+
+.size,
+.choice {
+  position: relative;
+  cursor: pointer;
+  border: 2px solid var(--line);
+  background: var(--panel);
+}
+
+.size:has(input:checked),
+.choice:has(input:checked) {
+  border-color: var(--gold);
+  background: #2f2b1c;
+}
+
+.size {
+  display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 4px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 13px;
+  padding: 10px 6px;
+  text-align: center;
 }
 
-.everyone {
+.size:has(input:focus-visible) {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.size input {
+  position: absolute;
+  opacity: 0;
+  cursor: pointer;
+  inset: 0;
+}
+
+.size svg {
+  outline: 2px solid #000;
+  background: #4f8a32;
+}
+
+.size small,
+.choice small {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.size small {
+  font-size: 11px;
+}
+
+.choices {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 13px;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.everyone select {
-  flex: 1;
+.choices legend {
+  margin-bottom: 8px;
+  padding: 0;
 }
 
-.memberName {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--panel-raised);
+  padding: 9px 12px;
+}
+
+.choice input {
+  flex: none;
+  margin: 2px 0 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--gold);
+}
+
+.choice svg {
+  flex: none;
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  color: var(--gold);
+}
+
+.choice .public {
+  color: var(--green);
+}
+
+.choice span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.choice:has(input:disabled) {
+  cursor: default;
+}
+
+.choice:has(input:disabled:not(:checked)) {
+  opacity: 0.6;
 }

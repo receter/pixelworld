@@ -1,18 +1,28 @@
-import { type FormEvent, useMemo, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faChevronLeft,
+  faChevronRight,
+  faCrown,
+  faDoorOpen,
+  faEye,
+  faGlobe,
+  faHammer,
+  faLock,
+  faPlus,
+  faRightLeft,
+  faUserShield,
+} from "@fortawesome/sharp-solid-svg-icons";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
-import type { Member, WorldSummary } from "../../shared/protocol.ts";
+import type { WorldInfo, WorldSummary } from "../../shared/protocol.ts";
 import {
-  canAssign,
+  type Access,
   canBuild,
   canManage,
   isSubworld,
   isWorldPart,
-  MAIN_WORLD,
   overworldOf,
-  type Role,
-  ROLES,
-  TILE_SIZES,
 } from "../../shared/worlds.ts";
 import { defaultAvatar } from "../game/avatar.ts";
 import type { GameClient, UiState } from "../game/GameClient.ts";
@@ -22,130 +32,146 @@ import { SidePanel } from "./SidePanel.tsx";
 import ui from "./ui.module.css";
 import { WorldIcon } from "./WorldIcon.tsx";
 import styles from "./WorldMenu.module.css";
+import { WorldRow } from "./WorldRow.tsx";
+import { WorldSharing } from "./WorldSharing.tsx";
+import { WorldSwitcher } from "./WorldSwitcher.tsx";
 
-type Tab = "overview" | "worlds" | "access";
+/** The menu opens on the world; the other two lead back to it. */
+type Page = "world" | "sharing" | "worlds";
 
 interface Props {
   client: GameClient;
   ui: UiState;
 }
 
+/** What players call a world: an area only by the part after the dot. */
+const shortName = (name: string) => name.split(".")[1] ?? name;
+
 /**
- * The world the player is in, who is there, other worlds to go to, and for
- * the owner and admins who may enter and build.
+ * The world the player is in: what they may do there, who is there and its
+ * areas (subworlds). From it, one page leads to the other worlds, and one to
+ * who may enter and build, for the owner and admins.
  */
 export function WorldMenu({ client, ui: state }: Props) {
   const { formatMessage: t } = useIntl();
   const world = state.world!;
   const manage = canManage(world.access);
-  const [chosen, setChosen] = useState<Tab>("overview");
-  const tab = chosen === "access" && !manage ? "overview" : chosen;
-  const tabs: Tab[] = manage
-    ? ["overview", "worlds", "access"]
-    : ["overview", "worlds"];
+  const [chosen, setPage] = useState<Page>("world");
+  // The right to manage can be taken away while the page is open.
+  const page = chosen === "sharing" && !manage ? "world" : chosen;
+  const over = overworldOf(world.name);
+  const back = t({ id: "worldMenu.back" }, { world: shortName(world.name) });
 
   return (
     <SidePanel
       client={client}
       side="left"
       label={t({ id: "worldMenu.label" }, { world: world.name })}
-      title={world.name}
-      badges={[
-        isSubworld(world.name) && <FormattedMessage id="worldMenu.subworld" />,
-      ]}
+      header={
+        page === "world" ? (
+          <>
+            <WorldIcon
+              client={client}
+              tilesVersion={state.tilesVersion}
+              size={40}
+            />
+            <div className={styles.titles}>
+              {isSubworld(world.name) && (
+                <small className={styles.path}>{over} ›</small>
+              )}
+              <h2>{shortName(world.name)}</h2>
+              {!isSubworld(world.name) && world.owner && (
+                <small>
+                  {world.owner === state.savedName ? (
+                    <FormattedMessage id="worldMenu.yours" />
+                  ) : (
+                    <FormattedMessage
+                      id="worldMenu.by"
+                      values={{ name: world.owner }}
+                    />
+                  )}
+                </small>
+              )}
+            </div>
+            <button className={ui.button} onClick={() => setPage("worlds")}>
+              <FontAwesomeIcon icon={faRightLeft} />
+              <FormattedMessage id="worldMenu.switch" />
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className={`${ui.button} ${styles.square}`}
+              onClick={() => setPage("world")}
+              aria-label={back}
+              title={back}
+            >
+              <FontAwesomeIcon icon={faChevronLeft} />
+            </button>
+            <div className={styles.titles}>
+              <small>
+                {page === "sharing" ? (
+                  over
+                ) : (
+                  <FormattedMessage
+                    id="worldMenu.youreIn"
+                    values={{ world: shortName(world.name) }}
+                  />
+                )}
+              </small>
+              <h2>
+                <FormattedMessage
+                  id={
+                    page === "sharing"
+                      ? "worldMenu.sharing"
+                      : "worldMenu.switch"
+                  }
+                />
+              </h2>
+            </div>
+          </>
+        )
+      }
       onClose={() => client.closeMenu()}
     >
-      <div className={styles.menu}>
-        <div className={styles.tabs} role="tablist">
-          {tabs.map((id) => (
-            <button
-              key={id}
-              role="tab"
-              className={`${ui.button} ${ui.tool} ${styles.tab}`}
-              aria-selected={tab === id}
-              aria-pressed={tab === id}
-              onClick={() => setChosen(id)}
-            >
-              <FormattedMessage id={`worldMenu.tab.${id}`} />
-            </button>
-          ))}
-        </div>
-        {tab === "overview" && <Overview client={client} state={state} />}
-        {tab === "worlds" && <Worlds client={client} state={state} />}
-        {tab === "access" && <Access client={client} state={state} />}
+      {/* The key starts every page at its top. */}
+      <div key={page} className={styles.page}>
+        {page === "world" && (
+          <WorldPage
+            client={client}
+            state={state}
+            onSharing={() => setPage("sharing")}
+          />
+        )}
+        {page === "worlds" && <WorldSwitcher client={client} state={state} />}
+        {page === "sharing" && <WorldSharing client={client} state={state} />}
       </div>
-      <footer className={panel.footer}>
-        <span className={ui.spacer} />
-        <button className={ui.button} onClick={() => client.closeMenu()}>
-          <FormattedMessage id="editor.close" />
-        </button>
-      </footer>
     </SidePanel>
   );
 }
 
-function Overview({ client, state }: { client: GameClient; state: UiState }) {
+function WorldPage({
+  client,
+  state,
+  onSharing,
+}: {
+  client: GameClient;
+  state: UiState;
+  onSharing: () => void;
+}) {
   const world = state.world!;
-  const over = overworldOf(world.name);
   const name = state.savedName ?? "";
   const ownAvatar = useMemo(
     () => state.avatar ?? defaultAvatar(name),
     [state.avatar, name],
   );
-  const menu = state.worldMenu;
-  const family: WorldSummary[] = menu
-    ? [...menu.worlds.filter((w) => w.name === over), ...menu.subworlds]
-    : [];
 
   return (
     <>
-      <section className={styles.head}>
-        <WorldIcon client={client} tilesVersion={state.tilesVersion} />
-        <div className={styles.headText}>
-          <strong>{world.name}</strong>
-          <small>
-            {isSubworld(world.name) ? (
-              <FormattedMessage
-                id="worldMenu.subworldOf"
-                values={{ world: over }}
-              />
-            ) : (
-              <FormattedMessage id="worldMenu.overworld" />
-            )}
-          </small>
-        </div>
+      <section className={styles.status}>
+        <Rights world={world} />
+        <Visibility world={world} onSharing={onSharing} />
       </section>
-
-      <dl className={styles.details}>
-        <dt>
-          <FormattedMessage id="worldMenu.owner" />
-        </dt>
-        <dd>{world.owner ?? "–"}</dd>
-        <dt>
-          <FormattedMessage id="worldMenu.visibility" />
-        </dt>
-        <dd>
-          <FormattedMessage
-            id={
-              !world.isPublic
-                ? "worldMenu.private"
-                : world.publicRole === "builder"
-                  ? "worldMenu.publicBuild"
-                  : "worldMenu.publicPlay"
-            }
-          />
-        </dd>
-        <dt>
-          <FormattedMessage id="worldMenu.yourRights" />
-        </dt>
-        <dd>
-          <FormattedMessage id={`worldMenu.role.${world.access}`} />
-        </dd>
-        <dt>
-          <FormattedMessage id="worldMenu.tileSize" />
-        </dt>
-        <dd>{world.tileSize} px</dd>
-      </dl>
 
       <section className={panel.section}>
         <h3 className={panel.heading}>
@@ -156,7 +182,10 @@ function Overview({ client, state }: { client: GameClient; state: UiState }) {
           <li>
             <Avatar pixels={ownAvatar} scale={1} />
             <span>
-              {name} <FormattedMessage id="worldMenu.you" />
+              {name}{" "}
+              <small>
+                <FormattedMessage id="worldMenu.you" />
+              </small>
             </span>
           </li>
           {state.players.map((player) => (
@@ -165,27 +194,112 @@ function Overview({ client, state }: { client: GameClient; state: UiState }) {
         </ul>
       </section>
 
-      <section className={panel.section}>
-        <h3 className={panel.heading}>
-          <FormattedMessage id="worldMenu.subworlds" values={{ world: over }} />
-        </h3>
-        {!menu ? (
-          <p className={panel.empty}>
-            <FormattedMessage id="worldMenu.loading" />
-          </p>
-        ) : (
-          <WorldList
-            client={client}
-            worlds={family}
-            here={world.name}
-            portalsOnly={!canBuild(world.access)}
+      <Areas client={client} state={state} />
+
+      <dl className={styles.details}>
+        {world.owner && (
+          <>
+            <dt>
+              <FormattedMessage id="worldMenu.owner" />
+            </dt>
+            <dd>
+              {world.owner}{" "}
+              {world.owner === name && <FormattedMessage id="worldMenu.you" />}
+            </dd>
+          </>
+        )}
+        <dt>
+          <FormattedMessage id="worldMenu.tileSize" />
+        </dt>
+        <dd>
+          <FormattedMessage
+            id="worldMenu.tilePixels"
+            values={{ size: world.tileSize }}
           />
-        )}
-        {canManage(world.access) && (
-          <CreateSubworld client={client} over={over} />
-        )}
-      </section>
+        </dd>
+      </dl>
     </>
+  );
+}
+
+const RIGHTS_ICONS = {
+  owner: faCrown,
+  admin: faUserShield,
+  builder: faHammer,
+  player: faEye,
+} satisfies Record<Access, unknown>;
+
+/** What the player may do here, in a sentence. */
+function Rights({ world }: { world: WorldInfo }) {
+  const { access, owner } = world;
+  return (
+    <div className={styles.statusRow}>
+      <span className={`${styles.rights} ${styles[access]}`} aria-hidden>
+        <FontAwesomeIcon icon={RIGHTS_ICONS[access]} />
+      </span>
+      <div className={styles.statusText}>
+        <strong>
+          <FormattedMessage id={`worldMenu.can.${access}`} />
+        </strong>
+        <small>
+          {access === "player" && owner ? (
+            <FormattedMessage
+              id="worldMenu.canHint.playerAsk"
+              values={{ owner }}
+            />
+          ) : (
+            <FormattedMessage id={`worldMenu.canHint.${access}`} />
+          )}
+        </small>
+      </div>
+    </div>
+  );
+}
+
+/** Who may come in, and for the owner and admins the way to change it. */
+function Visibility({
+  world,
+  onSharing,
+}: {
+  world: WorldInfo;
+  onSharing: () => void;
+}) {
+  return (
+    <div className={styles.statusRow}>
+      <span
+        className={`${styles.visibility} ${world.isPublic ? styles.public : ""}`}
+        aria-hidden
+      >
+        <FontAwesomeIcon icon={world.isPublic ? faGlobe : faLock} />
+      </span>
+      <div className={styles.statusText}>
+        <strong>
+          <FormattedMessage
+            id={world.isPublic ? "worldMenu.public" : "worldMenu.private"}
+          />
+        </strong>
+        <small>
+          <FormattedMessage
+            id={
+              !world.isPublic
+                ? "worldMenu.privateHint"
+                : world.publicRole === "player"
+                  ? "worldMenu.publicPlay"
+                  : canBuild(world.access)
+                    ? "worldMenu.publicBuild"
+                    : // This player may do less than everyone.
+                      "worldMenu.publicEnter"
+            }
+          />
+        </small>
+      </div>
+      {canManage(world.access) && (
+        <button className={ui.button} onClick={onSharing}>
+          <FormattedMessage id="worldMenu.sharing" />
+          <FontAwesomeIcon icon={faChevronRight} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -206,364 +320,158 @@ function OnlineEntry({
 }
 
 /**
- * Worlds to go to, the one the player is in marked. With `portalsOnly`,
- * subworlds are only reached through their portals.
+ * The main map and its areas. Who may not build reaches areas only through
+ * their portals, so theirs have no button. Left out where there are none
+ * and the player can't add any.
  */
-function WorldList({
-  client,
-  worlds,
-  here,
-  portalsOnly = false,
-}: {
-  client: GameClient;
-  worlds: WorldSummary[];
-  here: string;
-  portalsOnly?: boolean;
-}) {
-  if (worlds.length === 0) {
-    return (
-      <p className={panel.empty}>
-        <FormattedMessage id="worldMenu.none" />
-      </p>
-    );
-  }
+function Areas({ client, state }: { client: GameClient; state: UiState }) {
+  const world = state.world!;
+  const over = overworldOf(world.name);
+  const menu = state.worldMenu;
+  const manage = canManage(world.access);
+  const portalsOnly = !canBuild(world.access);
+  const main = menu?.worlds.find((w) => w.name === over);
+  const areas = menu?.subworlds ?? [];
+  if (menu && areas.length === 0 && !manage) return null;
+
+  /** An overworld's count has everyone in its areas too. */
+  const onMain = (w: WorldSummary) =>
+    w.online - areas.reduce((sum, area) => sum + area.online, 0);
+
   return (
-    <ul className={styles.worlds}>
-      {worlds.map((world) => (
-        <li key={world.name}>
-          <span className={styles.worldName}>
-            <strong>{world.name}</strong>
-            <small>
-              <FormattedMessage
-                id={world.isPublic ? "worldMenu.public" : "worldMenu.private"}
-              />
-              {world.owner && (
-                <>
-                  {" · "}
-                  <FormattedMessage
-                    id="worldMenu.by"
-                    values={{ name: world.owner }}
-                  />
-                </>
-              )}
+    <section className={panel.section}>
+      <h3 className={panel.heading}>
+        <FormattedMessage id="worldMenu.areas" values={{ world: over }} />
+      </h3>
+      <p className={styles.hint}>
+        <FormattedMessage
+          id={portalsOnly ? "worldMenu.areasPortals" : "worldMenu.areasHint"}
+          values={{ world: over }}
+        />
+      </p>
+      {!menu ? (
+        <p className={panel.empty}>
+          <FormattedMessage id="worldMenu.loading" />
+        </p>
+      ) : (
+        <ul className={styles.list}>
+          {main && (
+            <WorldRow
+              client={client}
+              world={main}
+              title={over}
+              here={world.name === over}
+            >
+              <FormattedMessage id="worldMenu.mainMap" />
               {" · "}
               <FormattedMessage
-                id="worldMenu.onlineCount"
-                values={{ count: world.online }}
+                id="worldMenu.hereCount"
+                values={{ count: onMain(main) }}
               />
-            </small>
-          </span>
-          {world.name === here ? (
-            <span className={styles.here}>
-              <FormattedMessage id="worldMenu.here" />
-            </span>
-          ) : portalsOnly && isSubworld(world.name) ? (
-            <span className={styles.portalsOnly}>
-              <FormattedMessage id="worldMenu.portalsOnly" />
-            </span>
-          ) : (
-            <button
-              className={`${ui.button} ${ui.tool}`}
-              onClick={() => client.enterWorld(world.name)}
-            >
-              <FormattedMessage id="worldMenu.enter" />
-            </button>
+            </WorldRow>
           )}
-        </li>
-      ))}
-    </ul>
+          {areas.map((area) => (
+            <WorldRow
+              key={area.name}
+              client={client}
+              world={area}
+              title={shortName(area.name)}
+              here={world.name === area.name}
+              instead={
+                portalsOnly && (
+                  <>
+                    <FontAwesomeIcon icon={faDoorOpen} />
+                    <FormattedMessage id="worldMenu.viaPortal" />
+                  </>
+                )
+              }
+            >
+              <FormattedMessage
+                id="worldMenu.hereCount"
+                values={{ count: area.online }}
+              />
+            </WorldRow>
+          ))}
+        </ul>
+      )}
+      {manage && <NewArea client={client} over={over} areas={areas} />}
+    </section>
   );
 }
 
-function CreateSubworld({
+function NewArea({
   client,
   over,
+  areas,
 }: {
   client: GameClient;
   over: string;
+  areas: WorldSummary[];
 }) {
   const { formatMessage: t } = useIntl();
+  const id = useId();
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const valid = isWorldPart(name);
+  const taken = areas.some((area) => area.name === `${over}.${name}`);
+  const valid = isWorldPart(name) && !taken;
   const create = (event: FormEvent) => {
     event.preventDefault();
-    if (!valid) return;
-    client.createSubworld(name);
-    setName("");
+    if (valid) client.createSubworld(name);
   };
+
+  if (!open) {
+    return (
+      <button
+        className={`${ui.button} ${styles.addArea}`}
+        onClick={() => setOpen(true)}
+      >
+        <FontAwesomeIcon icon={faPlus} />
+        <FormattedMessage id="worldMenu.newArea" />
+      </button>
+    );
+  }
   return (
-    <form className={styles.create} onSubmit={create}>
-      <label className={styles.prefixed}>
-        <span>{over}.</span>
+    <form className={styles.form} onSubmit={create}>
+      <label htmlFor={id}>
+        <FormattedMessage id="worldMenu.areaName" />
+      </label>
+      <div className={`${ui.input} ${styles.prefixed}`}>
+        <span aria-hidden>{over}.</span>
         <input
-          className={ui.input}
+          id={id}
           value={name}
-          placeholder={t({ id: "worldMenu.subworldPlaceholder" })}
-          aria-label={t({ id: "worldMenu.subworldName" })}
+          placeholder={t({ id: "worldMenu.areaPlaceholder" })}
+          autoFocus
+          autoComplete="off"
           spellCheck={false}
           autoCapitalize="off"
           onChange={(e) => setName(e.target.value.toLowerCase())}
         />
-      </label>
-      <button className={ui.button} disabled={!valid}>
-        <FormattedMessage id="worldMenu.create" />
-      </button>
+      </div>
+      {taken ? (
+        <p className={styles.error} role="alert">
+          <FormattedMessage id="notice.worldTaken" />
+        </p>
+      ) : (
+        <p className={styles.hint}>
+          <FormattedMessage
+            id="worldMenu.areaNameHint"
+            values={{ world: over }}
+          />
+        </p>
+      )}
+      <div className={styles.formButtons}>
+        <button
+          type="button"
+          className={ui.button}
+          onClick={() => setOpen(false)}
+        >
+          <FormattedMessage id="worldMenu.cancel" />
+        </button>
+        <button className={`${ui.button} ${ui.primary}`} disabled={!valid}>
+          <FormattedMessage id="worldMenu.create" />
+        </button>
+      </div>
     </form>
-  );
-}
-
-function Worlds({ client, state }: { client: GameClient; state: UiState }) {
-  const { formatMessage: t } = useIntl();
-  const [name, setName] = useState("");
-  const [tileSize, setTileSize] = useState<number>(32);
-  const menu = state.worldMenu;
-  const taken = menu?.worlds.some((w) => w.name === name);
-  const valid = isWorldPart(name) && !taken;
-  const create = (event: FormEvent) => {
-    event.preventDefault();
-    if (!valid) return;
-    client.createWorld(name, tileSize);
-    setName("");
-  };
-
-  return (
-    <>
-      <section className={panel.section}>
-        <h3 className={panel.heading}>
-          <FormattedMessage id="worldMenu.worlds" />
-        </h3>
-        {!menu ? (
-          <p className={panel.empty}>
-            <FormattedMessage id="worldMenu.loading" />
-          </p>
-        ) : (
-          <WorldList
-            client={client}
-            worlds={menu.worlds}
-            here={overworldOf(state.world!.name)}
-          />
-        )}
-      </section>
-      <section className={panel.section}>
-        <h3 className={panel.heading}>
-          <FormattedMessage id="worldMenu.newWorld" />
-        </h3>
-        <form className={styles.create} onSubmit={create}>
-          <input
-            className={ui.input}
-            value={name}
-            placeholder={t({ id: "worldMenu.worldPlaceholder" })}
-            aria-label={t({ id: "worldMenu.worldName" })}
-            spellCheck={false}
-            autoCapitalize="off"
-            onChange={(e) => setName(e.target.value.toLowerCase())}
-          />
-          <select
-            className={ui.input}
-            value={tileSize}
-            aria-label={t({ id: "worldMenu.tileSize" })}
-            onChange={(e) => setTileSize(Number(e.target.value))}
-          >
-            {TILE_SIZES.map((size) => (
-              <option key={size} value={size}>
-                {size} px
-              </option>
-            ))}
-          </select>
-          <button className={ui.button} disabled={!valid}>
-            <FormattedMessage id="worldMenu.create" />
-          </button>
-        </form>
-        <p className={panel.hint}>
-          <FormattedMessage
-            id={taken ? "notice.worldTaken" : "worldMenu.newWorldHint"}
-          />
-        </p>
-      </section>
-    </>
-  );
-}
-
-function Access({ client, state }: { client: GameClient; state: UiState }) {
-  const { formatMessage: t } = useIntl();
-  const world = state.world!;
-  const { access } = world;
-  const alwaysPublic = overworldOf(world.name) === MAIN_WORLD;
-  const members = state.worldMenu?.members ?? null;
-  const assignable = ROLES.filter((role) => canAssign(access, role));
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<Role>(world.isPublic ? "blocked" : "player");
-  const add = (event: FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return;
-    client.setMember(name.trim(), role);
-    setName("");
-  };
-
-  return (
-    <>
-      <section className={panel.section}>
-        {access === "owner" ? (
-          <>
-            <label className={panel.toggle}>
-              <input
-                type="checkbox"
-                checked={world.isPublic}
-                disabled={alwaysPublic}
-                onChange={(e) =>
-                  client.setWorldAccess(e.target.checked, world.publicRole)
-                }
-              />
-              <span>
-                <strong>
-                  <FormattedMessage id="worldMenu.isPublic" />
-                </strong>
-                <small>
-                  <FormattedMessage
-                    id={
-                      alwaysPublic
-                        ? "worldMenu.alwaysPublicHint"
-                        : world.isPublic
-                          ? "worldMenu.publicHint"
-                          : "worldMenu.privateHint"
-                    }
-                  />
-                </small>
-              </span>
-            </label>
-            {world.isPublic && (
-              <label className={styles.everyone}>
-                <span>
-                  <FormattedMessage id="worldMenu.everyoneCan" />
-                </span>
-                <select
-                  className={ui.input}
-                  value={world.publicRole}
-                  onChange={(e) =>
-                    client.setWorldAccess(
-                      true,
-                      e.target.value === "builder" ? "builder" : "player",
-                    )
-                  }
-                >
-                  <option value="player">
-                    {t({ id: "worldMenu.everyonePlay" })}
-                  </option>
-                  <option value="builder">
-                    {t({ id: "worldMenu.everyoneBuild" })}
-                  </option>
-                </select>
-              </label>
-            )}
-          </>
-        ) : (
-          <p className={panel.hint}>
-            <FormattedMessage id="worldMenu.ownerDecides" />
-          </p>
-        )}
-      </section>
-
-      <section className={panel.section}>
-        <h3 className={panel.heading}>
-          <FormattedMessage id="worldMenu.members" />{" "}
-          {members && <span className={panel.count}>{members.length}</span>}
-        </h3>
-        <p className={panel.hint}>
-          <FormattedMessage
-            id={
-              world.isPublic
-                ? "worldMenu.membersPublic"
-                : "worldMenu.membersPrivate"
-            }
-          />
-        </p>
-        {members === null ? (
-          <p className={panel.empty}>
-            <FormattedMessage id="worldMenu.loading" />
-          </p>
-        ) : (
-          <ul className={styles.members}>
-            {members.map((member) => (
-              <MemberEntry
-                key={member.name}
-                client={client}
-                member={member}
-                state={state}
-              />
-            ))}
-          </ul>
-        )}
-        <form className={styles.create} onSubmit={add}>
-          <input
-            className={ui.input}
-            value={name}
-            placeholder={t({ id: "worldMenu.playerName" })}
-            aria-label={t({ id: "worldMenu.playerName" })}
-            spellCheck={false}
-            autoCapitalize="off"
-            onChange={(e) => setName(e.target.value)}
-          />
-          <select
-            className={ui.input}
-            value={role}
-            aria-label={t({ id: "worldMenu.right" })}
-            onChange={(e) => setRole(e.target.value as Role)}
-          >
-            {assignable.map((option) => (
-              <option key={option} value={option}>
-                {t({ id: `worldMenu.role.${option}` })}
-              </option>
-            ))}
-          </select>
-          <button className={ui.button} disabled={!name.trim()}>
-            <FormattedMessage id="worldMenu.add" />
-          </button>
-        </form>
-      </section>
-    </>
-  );
-}
-
-function MemberEntry({
-  client,
-  member,
-  state,
-}: {
-  client: GameClient;
-  member: Member;
-  state: UiState;
-}) {
-  const { formatMessage: t } = useIntl();
-  const { access } = state.world!;
-  const changeable = canAssign(access, member.role);
-  const options = ROLES.filter(
-    (role) => role === member.role || canAssign(access, role),
-  );
-  return (
-    <li>
-      <span className={styles.memberName}>{member.name}</span>
-      <select
-        className={ui.input}
-        value={member.role}
-        disabled={!changeable}
-        aria-label={t({ id: "worldMenu.rightOf" }, { name: member.name })}
-        onChange={(e) => client.setMember(member.name, e.target.value as Role)}
-      >
-        {options.map((role) => (
-          <option key={role} value={role}>
-            {t({ id: `worldMenu.role.${role}` })}
-          </option>
-        ))}
-      </select>
-      <button
-        className={`${ui.button} ${ui.tool} ${ui.danger}`}
-        disabled={!changeable}
-        onClick={() => client.setMember(member.name, null)}
-        aria-label={t({ id: "worldMenu.remove" }, { name: member.name })}
-        title={t({ id: "worldMenu.remove" }, { name: member.name })}
-      >
-        ×
-      </button>
-    </li>
   );
 }

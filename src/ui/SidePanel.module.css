@@ -16,13 +16,36 @@
   display: none;
 }
 
-/* Below the world widget at the top left, and above the help at the bottom. */
+/* In place of the world widget, and above the help at the bottom. Only what is
+   under the header scrolls. */
 .left {
-  top: 116px;
+  top: 16px;
   right: auto;
   left: 16px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 180px);
+  gap: 0;
+  padding: 0;
+  width: min(416px, calc(100vw - 32px));
+  max-height: calc(100vh - 88px);
+  overflow: hidden;
+}
+
+.left > .header {
+  flex: none;
+  gap: 12px;
+  border-bottom: 2px solid var(--line);
+  padding: 12px;
+}
+
+.left > .header button {
+  min-height: 36px;
+}
+
+/* Where it would reach under the modes in the middle, it starts below them. */
+@media (max-width: 1040px) {
+  .left {
+    top: 64px;
+    max-height: calc(100vh - 136px);
+  }
 }
 
 .header {

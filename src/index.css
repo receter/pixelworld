@@ -2,6 +2,8 @@
   --font: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --ink: #f1f0f5;
   --muted: #9a99ae;
+  /* Sentences that explain something, easier to read than muted ones. */
+  --soft: #b4b3c6;
   --panel: #17161f;
   --panel-raised: #22202d;
   --line: #3a384d;
@@ -37,6 +39,7 @@ body,
 
 button,
 input,
+select,
 textarea {
   color: inherit;
   font: inherit;

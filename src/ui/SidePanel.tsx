@@ -16,11 +16,13 @@ import ui from "./ui.module.css";
 interface Props {
   client: GameClient;
   label: string;
-  title: ReactNode;
+  title?: ReactNode;
+  /** In place of the title and badges, next to the close button. */
+  header?: ReactNode;
   badges?: ReactNode[];
   /** Keeps the panel's state, but neither shows it nor listens to keys. */
   hidden?: boolean;
-  /** The world menu hangs on the left, below the world it opened from. */
+  /** The world menu is on the left, where the world widget it opened from was. */
   side?: "left" | "right";
   onClose: () => void;
   children: ReactNode;
@@ -31,6 +33,7 @@ export function SidePanel({
   client,
   label,
   title,
+  header,
   badges = [],
   hidden = false,
   side = "right",
@@ -80,7 +83,7 @@ export function SidePanel({
       aria-label={label}
     >
       <header className={styles.header}>
-        <h2 className={styles.title}>{title}</h2>
+        {header ?? <h2 className={styles.title}>{title}</h2>}
         {badges.map(
           (badge, i) =>
             badge && (

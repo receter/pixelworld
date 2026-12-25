@@ -1,3 +1,5 @@
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faChevronDown } from "@fortawesome/sharp-solid-svg-icons";
 import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
@@ -55,27 +57,30 @@ export function Hud({ client, ui: state }: Props) {
   return (
     <>
       <div className={styles.corner}>
-        <button
-          className={`${ui.panel} ${styles.world}`}
-          aria-expanded={state.menu === "world"}
-          onClick={() => client.toggleMenu("world")}
-          title={intl.formatMessage({ id: "worldMenu.open" })}
-        >
-          <WorldIcon client={client} tilesVersion={state.tilesVersion} />
-          <span className={styles.worldText}>
-            <strong className={styles.name}>{state.world?.name}</strong>
-            <span className={styles.meta}>
-              ({state.position.x}, {state.position.y})
+        {/* The world menu takes its place. */}
+        {state.menu !== "world" && (
+          <button
+            className={`${ui.panel} ${styles.world}`}
+            aria-expanded={false}
+            onClick={() => client.toggleMenu("world")}
+            title={intl.formatMessage({ id: "worldMenu.open" })}
+          >
+            <WorldIcon client={client} tilesVersion={state.tilesVersion} />
+            <span className={styles.worldText}>
+              <strong className={styles.name}>{state.world?.name}</strong>
+              <span className={styles.meta}>
+                <span className={styles.online} aria-hidden />
+                <FormattedMessage
+                  id="hud.players"
+                  values={{ count: state.players.length + 1 }}
+                />
+              </span>
             </span>
-            <span className={styles.meta}>
-              <span className={styles.online} aria-hidden />
-              <FormattedMessage
-                id="hud.players"
-                values={{ count: state.players.length + 1 }}
-              />
+            <span className={styles.more} aria-hidden>
+              <FontAwesomeIcon icon={faChevronDown} />
             </span>
-          </span>
-        </button>
+          </button>
+        )}
         {import.meta.env.DEV && state.menu === null && <DebugInfo />}
       </div>
 

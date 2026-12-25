@@ -21,9 +21,19 @@
   text-align: left;
 }
 
-.world:hover,
-.world[aria-expanded="true"] {
+.world:hover {
   border-color: #5a5874;
+}
+
+/* Shows that the widget opens something. */
+.more {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border: 2px solid var(--line);
+  background: var(--panel-raised);
+  width: 28px;
+  height: 28px;
 }
 
 .worldText {
