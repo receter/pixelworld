@@ -1,15 +1,26 @@
 import { FormattedMessage } from "react-intl";
 
+import { BrushBar } from "./BrushBar.tsx";
 import { ColorPicker } from "./ColorPicker.tsx";
 import styles from "./ToolOptions.module.css";
 import type { PaintTools } from "./usePaintTools.ts";
 
-/** The options of the current tool: how strong it is, or else its color. */
+/**
+ * The options of the current tool: its brush, and how strong it is or else its
+ * color. A mask only has the brush.
+ */
 export function ToolOptions({ tools }: { tools: PaintTools }) {
   const { strength, strengthTool } = tools;
   return (
     <>
-      {strengthTool === null || strength === null ? (
+      <section className={styles.section}>
+        <h3 className={styles.heading}>
+          <FormattedMessage id="editor.brush" />
+        </h3>
+        <BrushBar tools={tools} />
+      </section>
+      {tools.mode === "mask" ? null : strengthTool === null ||
+        strength === null ? (
         <ColorPicker tools={tools} />
       ) : (
         <section className={styles.section}>

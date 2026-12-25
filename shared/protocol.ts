@@ -148,13 +148,18 @@ export interface WorldText {
 /** The layers of a tile that can be painted. */
 export type Layer = "bottom" | "top";
 
-/** What a library tile holds: one layer, with everything that belongs to it. */
+/** What the bottom layer consists of, with what belongs to it. */
+type Ground = Pick<TileData, "pixels" | "animation" | "walkable" | "hitbox">;
+
+/**
+ * What a library tile holds: one layer, or the whole tile with both. Never the
+ * interaction, which belongs to the place and not to how it looks.
+ */
 export type LibraryContent =
-  | ({ layer: "bottom" } & Pick<
-      TileData,
-      "pixels" | "animation" | "walkable" | "hitbox"
-    >)
-  | ({ layer: "top" } & TopLayer);
+  | ({ layer: "bottom" } & Ground)
+  | ({ layer: "top" } & TopLayer)
+  | ({ layer: "whole" } & Ground & Pick<TileData, "top">);
+export type LibraryKind = LibraryContent["layer"];
 
 export type LibraryItem = LibraryContent & {
   id: number;

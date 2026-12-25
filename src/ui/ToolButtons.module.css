@@ -1,0 +1,25 @@
+.icon {
+  padding: 4px 9px;
+  min-height: 34px;
+  font-size: 14px;
+}
+
+.icon span {
+  font-size: 12px;
+}
+
+.large {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+}
+
+.large button {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 50px;
+}
+
+.large svg {
+  font-size: 16px;
+}

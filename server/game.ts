@@ -1354,22 +1354,18 @@ export class GameServer {
     const pixels = this.decodePixels(room, message.pixels);
     const animation = this.parseAnimation(room, message.animation);
     const hitbox = this.parseHitbox(room, message.hitbox);
-    if (
-      message.layer !== "bottom" ||
-      !pixels ||
-      animation === undefined ||
-      hitbox === undefined
-    ) {
-      return null;
-    }
+    if (!pixels || animation === undefined || hitbox === undefined) return null;
     const walkable = message.walkable === true;
-    return {
-      layer: "bottom",
+    const ground = {
       pixels,
       animation,
       walkable,
       hitbox: walkable ? null : hitbox,
     };
+    if (message.layer === "bottom") return { layer: "bottom", ...ground };
+    if (message.layer !== "whole") return null;
+    const top = this.parseTop(room, message.top);
+    return top === undefined ? null : { layer: "whole", ...ground, top };
   }
 
   private librarySave(

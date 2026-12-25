@@ -8,6 +8,8 @@
 
 .gridFrame {
   position: relative;
+  /* The column can be wider than a small canvas. */
+  width: fit-content;
 }
 
 /* Dims the border of neighboring pixels; the side being pointed at fades in. */
@@ -41,11 +43,23 @@
   cursor: cell;
 }
 
-.toolIcon {
-  padding: 4px 7px;
-  font-size: 14px;
-}
-
 .grid[data-tool="move"] {
   cursor: move;
+}
+
+.history {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.history button {
+  padding: 4px 8px;
+}
+
+.history small {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
 }

@@ -1,11 +1,12 @@
 .brush {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
-.brush[data-hidden="true"] {
-  visibility: hidden;
+.brush[data-off="true"],
+.sizes[data-off="true"] {
+  opacity: 0.4;
 }
 
 .brush > div {
@@ -18,7 +19,7 @@
   flex: 1;
   align-items: center;
   gap: 8px;
-  color: var(--muted);
+  min-width: 0;
   font-size: 12px;
 }
 
@@ -30,12 +31,32 @@
 }
 
 .size output {
-  min-width: 4ch;
-  color: var(--ink);
+  min-width: 5ch;
   text-align: right;
 }
 
 .shape {
   padding: 4px 8px;
   font-size: 11px;
+}
+
+.sizes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sizes > span {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sizes button {
+  flex: 1;
+}
+
+/* As large as the brush, in proportion. */
+.sizes i {
+  background: currentcolor;
 }

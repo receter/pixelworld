@@ -1,30 +1,33 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faCheck,
+  faCircleInfo,
+  faTrashCan,
+} from "@fortawesome/sharp-solid-svg-icons";
+import { useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import { HITBOX } from "../../shared/movement.ts";
 import {
-  type Animation,
   DEFAULT_FPS,
   type Interaction,
   isOrigin,
   type Layer,
   type LibraryItem,
+  type LibraryKind,
   MAX_FRAMES,
-  MAX_LIBRARY_NAME,
 } from "../../shared/protocol.ts";
 import {
   type AnimationContent,
-  decodeAnimation,
-  encodeAnimation,
   framesOf,
+  paintEveryFrame,
 } from "../game/animation.ts";
-import {
-  type Cell,
-  decodeTop,
-  type EditLayer,
-  type GameClient,
-  type TileContent,
-  type TopContent,
+import type {
+  Cell,
+  EditLayer,
+  GameClient,
+  TileContent,
+  TopContent,
 } from "../game/GameClient.ts";
 import {
   BLOCKED_COLOR,
@@ -35,69 +38,50 @@ import {
 import { colorAt, type Pixels, type Point } from "../game/paint.ts";
 import {
   blankPixels,
-  decodePixels,
-  encodePixels,
   pixelsToCanvas,
   type Rgba,
   TRANSPARENT,
 } from "../game/pixels.ts";
+import {
+  type BasedOn,
+  basedOnNext,
+  matchesSaved,
+  type Picture,
+  replacesWork,
+  withSaved,
+} from "../game/savedTiles.ts";
 import { AnimationOptions, FrameStrip } from "./AnimationOptions.tsx";
+import { BrushSizes } from "./BrushBar.tsx";
+import { ColorPicker } from "./ColorPicker.tsx";
+import { type EditorMode, useEditorMode, useEditorTips } from "./editorMode.ts";
+import { Fold } from "./Fold.tsx";
 import { InteractionOptions } from "./InteractionOptions.tsx";
-import { LayerSelect } from "./LayerSelect.tsx";
+import { LayerSwitch, LayerTabs } from "./LayerTabs.tsx";
 import { PaintCanvas } from "./PaintCanvas.tsx";
+import { type KindFilter, SavedTiles } from "./SavedTiles.tsx";
 import panel from "./SidePanel.module.css";
 import { SidePanel } from "./SidePanel.tsx";
 import { Thumbnail } from "./Thumbnail.tsx";
 import styles from "./TileEditor.module.css";
+import { ToolButtons } from "./ToolButtons.tsx";
 import { ToolOptions } from "./ToolOptions.tsx";
 import ui from "./ui.module.css";
 import { useArmed } from "./useArmed.ts";
 import { useCellSize } from "./useCellSize.ts";
 import { useHistory } from "./useHistory.ts";
 import { type PaintTools, usePaintTools } from "./usePaintTools.ts";
+import { type Walk, WalkOptions } from "./WalkOptions.tsx";
 
 /** How strong a layer is drawn while painting something else above it. */
 const DIMMED = 0.4;
-/** How strong the onion skin shows the frame before the one being painted. */
+/** How strong the frame before the one being painted shows. */
 const ONION = 0.35;
 const ONION_KEY = "pixelworld.onion";
 
-type BasedOn = Record<Layer, number | null>;
+/** Next to the canvas: the tools and options. */
+const SIDE_WIDTH = 282;
 
 // Helpers
-
-/** A layer's pixels and its animation, as a tile and a library tile have them. */
-type Picture = { pixels: Pixels; animation: AnimationContent | null };
-
-const samePicture = (
-  picture: Picture,
-  pixels: string,
-  animation: Animation | null,
-) =>
-  encodePixels(picture.pixels) === pixels &&
-  JSON.stringify(encodeAnimation(picture.animation)) ===
-    JSON.stringify(animation);
-
-/** Whether the layer looks exactly as using the library tile makes it. */
-function matchesLibraryTile(
-  content: TileContent,
-  item: LibraryItem,
-  origin: boolean,
-): boolean {
-  if (!content) return false;
-  if (item.layer === "top") {
-    return (
-      !!content.top && samePicture(content.top, item.pixels, item.animation)
-    );
-  }
-  const walkable = origin || item.walkable;
-  const hitbox = walkable ? null : item.hitbox;
-  return (
-    samePicture(content, item.pixels, item.animation) &&
-    content.walkable === walkable &&
-    (content.hitbox && encodePixels(content.hitbox)) === hitbox
-  );
-}
 
 /** The layer with one of its frames replaced; the first is its pixels. */
 function withFrame(picture: Picture, index: number, next: Pixels): Picture {
@@ -183,30 +167,70 @@ interface Props {
   worldNames: string[];
 }
 
-/** What the editor paints in a cell: the origin and empty cells have no hitbox. */
-function viewOf(client: GameClient, cell: Cell, layer: EditLayer) {
+/** What to paint in a cell, of the layer that is chosen. */
+function viewOf(
+  client: GameClient,
+  cell: Cell,
+  layer: EditLayer,
+  mode: EditorMode,
+) {
   const tile = client.getTile(cell.x, cell.y);
-  const hitboxOff = isOrigin(cell.x, cell.y)
-    ? "origin"
-    : !tile
-      ? "empty"
-      : null;
-  const view: EditLayer = layer === "hitbox" && hitboxOff ? "bottom" : layer;
-  return { hitboxOff, view } as const;
+  const origin = isOrigin(cell.x, cell.y);
+  const off = !tile ? "empty" : origin ? "origin" : null;
+  let view = layer;
+  // An empty cell starts with the ground, and the origin has no solid area.
+  if (!tile || (origin && layer === "hitbox")) view = "bottom";
+  // Simple only shows the layer above where there is one.
+  else if (mode === "simple" && !(layer === "top" && tile.top)) view = "bottom";
+  return { off, view } as const;
+}
+
+/** The sections that can be opened. */
+type Section = "animation" | "above" | "walk" | "interaction";
+
+/** What stays while the editor is open, from cell to cell. */
+interface Session {
+  tools: PaintTools;
+  mode: EditorMode;
+  setMode: (mode: EditorMode) => void;
+  tips: boolean;
+  hideTips: () => void;
+  open: Section[];
+  toggle: (section: Section) => void;
+  filter: KindFilter;
+  setFilter: (filter: KindFilter) => void;
 }
 
 /**
- * The tool and its settings stay while the editor is open, from cell to
- * cell; everything else, undo included, belongs to one cell.
+ * The tool and its settings, the mode and what is open stay while the editor is
+ * open, from cell to cell; everything else, undo included, belongs to one cell.
  */
 export function TileEditor(props: Props) {
-  const { view } = viewOf(props.client, props.cell, props.layer);
+  const [mode, setMode] = useEditorMode();
+  const [tips, hideTips] = useEditorTips();
+  const [open, setOpen] = useState<Section[]>([]);
+  const [filter, setFilter] = useState<KindFilter>("all");
+  const { view } = viewOf(props.client, props.cell, props.layer, mode);
   const tools = usePaintTools(
     view === "hitbox" ? "mask" : view === "top" ? "transparent" : "opaque",
     BLOCKED_COLOR,
+    mode === "simple",
   );
+  const toggle = (section: Section) =>
+    setOpen((all) =>
+      all.includes(section)
+        ? all.filter((other) => other !== section)
+        : [...all, section],
+    );
   const { x, y } = props.cell;
-  return <CellEditor key={`${x},${y}`} {...props} tools={tools} />;
+  return (
+    <CellEditor
+      key={`${x},${y}`}
+      {...props}
+      {...{ tools, mode, setMode, tips, hideTips }}
+      {...{ open, toggle, filter, setFilter }}
+    />
+  );
 }
 
 function CellEditor({
@@ -220,33 +244,43 @@ function CellEditor({
   newTopHides,
   worldNames,
   tools,
-}: Props & { tools: PaintTools }) {
+  mode,
+  setMode,
+  tips,
+  hideTips,
+  open,
+  toggle,
+  filter,
+  setFilter,
+}: Props & Session) {
+  const simple = mode === "simple";
   const origin = isOrigin(cell.x, cell.y);
   // The world is the only copy of the tile; there is no separate draft.
   const tile = client.getTile(cell.x, cell.y);
-  const { hitboxOff, view } = viewOf(client, cell, layer);
-  /** The hitbox belongs to the bottom layer, also in the library. */
+  const { off, view } = viewOf(client, cell, layer, mode);
+  /** The solid area belongs to the ground, also in saved tiles. */
   const pictureLayer: Layer = view === "top" ? "top" : "bottom";
-  // An empty cell isn't walkable, but usually should be once it is painted.
-  const walkable = origin || (tile?.walkable ?? true);
-  const blocksPartly = !walkable && !!tile?.hitbox;
+  /** For an empty cell, chosen before it is painted. */
+  const [newWalkable, setNewWalkable] = useState(true);
+  const walkable = origin || (tile?.walkable ?? newWalkable);
+  const walk: Walk = walkable ? "over" : tile?.hitbox ? "partly" : "bump";
   const interaction = tile?.interaction ?? null;
   const item = client.getItemAt(cell.x, cell.y);
   const hideWhenUnder = tile?.top?.hideWhenUnder ?? newTopHides;
-  const { formatMessage: t } = useIntl();
-  const [libraryName, setLibraryName] = useState("");
+  const { formatMessage: t, formatList } = useIntl();
   /**
-   * The library tile each layer was last painted with, which can be updated
-   * with the changes made since. Undo steps bring it back too.
+   * The saved tile each layer was last painted with, which can be updated with
+   * the changes made since. Undo steps bring it back too.
    */
   const [basedOn, setBasedOn] = useState<BasedOn>({ bottom: null, top: null });
-  /** A name just saved under, to base the layer on once the server has it. */
-  const [savedName, setSavedName] = useState<string | null>(null);
-  /** A library tile that replaced what was painted, which undo brings back. */
+  /** Just saved, to base the tile on it once the server has it. */
+  const [saved, setSaved] = useState<{
+    name: string;
+    kind: LibraryKind;
+  } | null>(null);
+  /** A saved tile that replaced what was painted, which undo brings back. */
   const [replacedBy, setReplacedBy] = useState<number | null>(null);
-  const [confirmOverwrite, setConfirmOverwrite] = useArmed(6000);
-  const [confirmUpdate, setConfirmUpdate] = useArmed(6000);
-  const [confirmRemove, setConfirmRemove] = useArmed();
+  const [confirmRemove, setConfirmRemove] = useArmed(5000);
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
   /** The frame being painted, per layer. */
@@ -259,32 +293,33 @@ function CellEditor({
   );
   const picture: Picture | null =
     pictureLayer === "top" ? (tile?.top ?? null) : (tile ?? null);
-  const frameCount = picture ? 1 + (picture.animation?.frames.length ?? 0) : 1;
-  // Undo or another player can take frames away.
-  const frame = Math.min(frames[pictureLayer], frameCount - 1);
+  const allFrames = picture
+    ? framesOf(picture.pixels, picture.animation)
+    : [blankPixels(tileSize, ...(pictureLayer === "top" ? [TRANSPARENT] : []))];
+  // Undo or another player can take frames away. Simple knows no frames.
+  const frame = simple
+    ? 0
+    : Math.min(frames[pictureLayer], allFrames.length - 1);
   const selectFrame = (index: number) =>
     setFrames({ ...frames, [pictureLayer]: index });
 
-  const libraryItems = library.filter((item) => item.layer === pictureLayer);
-  const sameName = libraryItems.filter(
-    ({ name }) => name === libraryName.trim(),
-  );
-  const overwritten =
-    sameName.find(({ id }) => id === basedOn[pictureLayer]) ?? sameName.at(0);
-  const canSave = pictureLayer === "top" ? !!tile?.top : !!tile;
   const matches = (item: LibraryItem) =>
-    matchesLibraryTile(tile ?? null, item, origin);
-  const saved = libraryItems.find(
-    (item) => item.name === savedName && matches(item),
-  );
-  if (saved) {
-    setSavedName(null);
-    if (basedOn[pictureLayer] !== saved.id) {
-      setBasedOn({ ...basedOn, [pictureLayer]: saved.id });
-    }
+    matchesSaved(tile ?? null, item, origin);
+  const savedItem =
+    saved &&
+    library.find(
+      (item) =>
+        item.name === saved.name && item.layer === saved.kind && matches(item),
+    );
+  if (savedItem) {
+    setSaved(null);
+    setBasedOn(basedOnNext(basedOn, savedItem, false));
   }
-  const base = libraryItems.find(({ id }) => id === basedOn[pictureLayer]);
-  const baseChanged = canSave && !!base && !matches(base);
+  const base = library.find(({ id }) => id === basedOn[pictureLayer]);
+  const changed =
+    base && tile && (tile.top || base.layer !== "top") && !matches(base)
+      ? base
+      : null;
 
   // Actions
 
@@ -301,12 +336,14 @@ function CellEditor({
     },
   );
   // Until the tile changes again or that step is undone.
-  const replaced = libraryItems.find(({ id }) => id === replacedBy);
-  const showReplaced =
-    !!replaced &&
-    basedOn[pictureLayer] === replaced.id &&
-    matches(replaced) &&
-    history.canUndo;
+  const replacedItem = library.find(({ id }) => id === replacedBy);
+  const replaced =
+    replacedItem &&
+    [basedOn.bottom, basedOn.top].includes(replacedItem.id) &&
+    matches(replacedItem) &&
+    history.canUndo
+      ? replacedItem
+      : null;
   // Another player changed this tile: undoing would wipe out their work.
   if (selectedChanges !== seenChanges) {
     setSeenChanges(selectedChanges);
@@ -332,6 +369,9 @@ function CellEditor({
 
   const edit = (content: TileContent, undoStep = true) => {
     if (undoStep) history.addStep();
+    // The layer chosen for other cells may only now be there in this one:
+    // stay on the one being painted.
+    if (layer !== view) client.setLayer(view);
     client.editTile(cell, content);
   };
 
@@ -340,8 +380,17 @@ function CellEditor({
     undoStep = true,
   ) => edit({ ...contentOrNew(), ...changes }, undoStep);
 
-  const changeWalkable = (next: boolean) => {
-    if (tile) change({ walkable: next, hitbox: null });
+  const changeWalk = (next: Walk) => {
+    if (next === "partly") {
+      if (simple || !tile) return;
+      // The solid area is painted on its tab: added to what is free, or freed
+      // from what is all solid.
+      client.setLayer("hitbox");
+      tools.setTool(walk === "bump" ? "eraser" : "pencil");
+      return;
+    }
+    if (tile) change({ walkable: next === "over", hitbox: null });
+    else setNewWalkable(next === "over");
   };
 
   const changeInteraction = (next: Interaction | null, undoStep = true) => {
@@ -380,29 +429,32 @@ function CellEditor({
     if (current) changePicture({ pixels: current.pixels, animation }, undoStep);
   };
 
-  const toggleAnimation = (on: boolean) => {
-    changeAnimation(on ? { fps: DEFAULT_FPS, frames: [] } : null);
+  /** Keeps the first frame. */
+  const stopAnimating = () => {
+    changeAnimation(null);
     selectFrame(0);
   };
 
-  /** A copy of the last frame, at the end. */
+  /** A copy of the last frame, at the end. The second one animates the layer. */
   const addFrame = () => {
     const current = currentPicture();
-    if (!current?.animation || frameCount >= MAX_FRAMES) return;
+    if (!current || allFrames.length >= MAX_FRAMES) return;
     const all = framesOf(current.pixels, current.animation);
-    const frames = [...current.animation.frames, all.at(-1)!.slice()];
-    changeAnimation({ ...current.animation, frames });
+    const fps = current.animation?.fps ?? DEFAULT_FPS;
+    const frames = [...all.slice(1), all.at(-1)!.slice()];
+    changeAnimation({ fps, frames });
     selectFrame(frames.length);
   };
 
   const deleteFrame = (index: number) => {
     const current = currentPicture();
-    if (!current?.animation || frameCount < 2) return;
+    if (!current?.animation || allFrames.length < 2) return;
     const [pixels, ...frames] = framesOf(
       current.pixels,
       current.animation,
     ).toSpliced(index, 1);
-    changePicture({ pixels, animation: { ...current.animation, frames } });
+    const animation = frames.length ? { ...current.animation, frames } : null;
+    changePicture({ pixels, animation });
     selectFrame(Math.max(0, index - 1));
   };
 
@@ -425,90 +477,52 @@ function CellEditor({
     client.closeEditor();
   };
 
-  // Changes only the layer the library tile holds. The interaction stays: it
-  // belongs to the place, not to how it looks.
-  const loadLibraryTile = (item: LibraryItem) => {
-    // Painted work is replaced, not a layer just as some library tile left it.
+  // The interaction stays: it belongs to the place, not to how it looks.
+  const applySaved = (item: LibraryItem) => {
     const before = currentContent();
-    const previous = library.find(({ id }) => id === basedOn[item.layer]);
-    const painted = item.layer === "top" ? !!before?.top : !!before;
-    const replacesWork =
-      painted &&
-      !matchesLibraryTile(before, item, origin) &&
-      !(previous && matchesLibraryTile(before, previous, origin));
-    setReplacedBy(replacesWork ? item.id : null);
-    setFrames({ ...frames, [item.layer]: 0 });
-    if (item.layer === "top") {
-      change({ top: decodeTop(item) });
-    } else {
-      const walkable = origin || item.walkable;
-      change({
-        pixels: decodePixels(item.pixels),
-        animation: decodeAnimation(item.animation),
-        walkable,
-        hitbox: walkable || !item.hitbox ? null : decodePixels(item.hitbox),
-      });
-    }
+    const bases = library.filter(
+      ({ id }) => id === basedOn.bottom || id === basedOn.top,
+    );
+    const lost = replacesWork(before, item, bases, origin, simple);
+    setReplacedBy(lost ? item.id : null);
+    setFrames({ bottom: 0, top: 0 });
+    edit(withSaved(contentOrNew(), item, origin, simple));
     client.useLibraryTile(item.id);
-    setBasedOn({ ...basedOn, [item.layer]: item.id });
-    setConfirmUpdate(false);
+    setBasedOn(basedOnNext(basedOn, item, simple));
   };
   // A double click on this cell while it is empty applies one.
   useEffect(() => {
     client.setLibraryTileHandler((target, item) => {
       if (target.x !== cell.x || target.y !== cell.y) return false;
-      if (!client.getTile(cell.x, cell.y)) loadLibraryTile(item);
+      if (!client.getTile(cell.x, cell.y)) applySaved(item);
       return true;
     });
     return () => client.setLibraryTileHandler(null);
   });
 
-  /** Saves the changes into the library tile this layer is based on. */
-  const updateBase = () => {
-    if (!base || !baseChanged) return;
-    if (!confirmUpdate) {
-      setConfirmUpdate(true);
-      return;
-    }
-    client.saveToLibrary(base.name, pictureLayer, contentOrNew(), base.id);
-    setConfirmUpdate(false);
-  };
-
-  const changeLibraryName = (name: string) => {
-    setLibraryName(name);
-    setConfirmOverwrite(false);
-  };
-
-  const saveToLibrary = (event: FormEvent) => {
-    event.preventDefault();
-    const name = libraryName.trim();
-    if (!name || !canSave) return;
-    if (overwritten && !confirmOverwrite) {
-      setConfirmOverwrite(true);
-      return;
-    }
-    client.saveToLibrary(
-      name,
-      pictureLayer,
-      contentOrNew(),
-      overwritten?.id ?? null,
-    );
-    setSavedName(name);
-    changeLibraryName("");
+  const save = (name: string, kind: LibraryKind, replaces: number | null) => {
+    client.saveToLibrary(name, kind, contentOrNew(), replaces);
+    setSaved({ name, kind });
   };
 
   // Painting
+
+  // Simple shows no frames, so what is painted there shows in all of them.
+  const painted = (picture: Picture, pixels: Pixels) =>
+    simple
+      ? paintEveryFrame(picture, pixels)
+      : withFrame(picture, frame, pixels);
 
   const paint = (pixels: Pixels, undoStep: boolean) => {
     if (view === "hitbox") return change(pixelsToHitbox(pixels), undoStep);
     const content = contentOrNew();
     if (view === "bottom") {
-      return change(withFrame(content, frame, pixels), undoStep);
+      return change(painted(content, pixels), undoStep);
     }
     const top = content.top
       ? topContent(content.top)
       : { pixels, hideWhenUnder: newTopHides, animation: null };
-    change({ top: { ...top, ...withFrame(top, frame, pixels) } }, undoStep);
+    change({ top: { ...top, ...painted(top, pixels) } }, undoStep);
   };
 
   /** The color of a pixel of this tile or, outside of it, of a neighboring one. */
@@ -529,353 +543,454 @@ function CellEditor({
 
   const coordinates = { x: String(cell.x), y: String(cell.y) };
   const gridPx = (tileSize + 2) * cellSize;
+  const canvasWidth = Math.max(300, gridPx);
   /** Where players switch from behind the top layer to in front of it. */
   const foot = view === "top" && tile ? footLine(tile, tileSize) : null;
+  const animated = allFrames.length > 1 ? (picture?.animation ?? null) : null;
+  const fold = (section: Section) => ({
+    open: open.includes(section),
+    onToggle: () => toggle(section),
+  });
+
+  /** What Simple doesn't show of the tile, except the layer above. */
+  const frameCount = Math.max(
+    1 + (tile?.animation?.frames.length ?? 0),
+    1 + (tile?.top?.animation?.frames.length ?? 0),
+  );
+  const more = [
+    walk === "partly" && t({ id: "editor.more.solid" }),
+    frameCount > 1 && t({ id: "editor.more.animation" }, { count: frameCount }),
+    interaction && t({ id: `editor.more.${interaction.kind}` }),
+  ].filter((part) => typeof part === "string");
+
+  const canvas = (
+    <PaintCanvas
+      tools={tools}
+      tileSize={tileSize}
+      cellSize={cellSize}
+      blank={view === "top" ? !tile?.top : !tile}
+      getPixels={currentPixels}
+      onPaint={paint}
+      colorAt={worldColorAt}
+      draw={(ctx) =>
+        drawSurroundings(ctx, client, cell, 1, view, frame, onion && !simple)
+      }
+      version={`${tilesVersion} ${view} ${frame} ${onion} ${simple}`}
+      target={view}
+      guide={simple ? null : foot}
+      history={history}
+    >
+      {!tile && (
+        <div className={styles.emptySpot}>
+          <strong>
+            <FormattedMessage id="editor.emptyTitle" />
+          </strong>
+          <span>
+            <FormattedMessage id="editor.emptyHint" />
+          </span>
+        </div>
+      )}
+    </PaintCanvas>
+  );
+  const walkOptions = (
+    <WalkOptions
+      walk={walk}
+      simple={simple}
+      origin={origin}
+      painted={!!tile}
+      onChange={changeWalk}
+    />
+  );
 
   return (
     <SidePanel
       client={client}
       label={t({ id: "editor.label" }, coordinates)}
-      title={<FormattedMessage id="editor.title" values={coordinates} />}
-      badges={[
-        origin && <FormattedMessage id="editor.origin" />,
-        !tile && <FormattedMessage id="editor.empty" />,
-      ]}
-      onClose={() => client.closeEditor()}
-    >
-      <div className={panel.body}>
-        <div className={panel.canvasColumn} style={{ width: gridPx }}>
-          <PaintCanvas
-            tools={tools}
-            tileSize={tileSize}
-            cellSize={cellSize}
-            blank={view === "top" ? !tile?.top : !tile}
-            getPixels={currentPixels}
-            onPaint={paint}
-            colorAt={worldColorAt}
-            draw={(ctx) =>
-              drawSurroundings(ctx, client, cell, 1, view, frame, onion)
-            }
-            version={`${tilesVersion} ${view} ${frame} ${onion}`}
-            target={view}
-            guide={foot}
-            history={history}
-          />
-          {view !== "hitbox" && picture?.animation && (
-            <FrameStrip
-              frames={framesOf(picture.pixels, picture.animation)}
-              tileSize={tileSize}
-              selected={frame}
-              onSelect={selectFrame}
-              onAdd={addFrame}
-              onDelete={() => deleteFrame(frame)}
-            />
-          )}
-          <p className={panel.hint}>
-            {view === "hitbox" ? (
-              <FormattedMessage id="editor.hitboxHint" values={HITBOX} />
-            ) : (
-              <FormattedMessage id="editor.pickHint" />
-            )}
-          </p>
-          {view === "top" && (
-            <p className={panel.hint}>
-              <FormattedMessage
-                id={foot === null ? "editor.topAlways" : "editor.topStanding"}
-              />
-            </p>
-          )}
-        </div>
-
-        <div className={panel.side}>
-          {view !== "hitbox" && <ToolOptions tools={tools} />}
-
-          <LayerSelect
-            layer={view}
-            hitboxOff={hitboxOff}
-            onChange={(id) => {
-              const next = id === "top" ? "top" : "bottom";
-              if (next !== pictureLayer) changeLibraryName("");
-              setSavedName(null);
-              client.setLayer(id);
-            }}
-          />
-
-          {view !== "hitbox" && (
-            <AnimationOptions
-              animation={picture?.animation ?? null}
-              painted={!!picture}
-              onion={onion}
-              onToggle={toggleAnimation}
-              onFps={changeFps}
-              onOnion={changeOnion}
-            />
-          )}
-
-          {view === "top" && (
-            <section className={panel.section}>
-              <label
-                className={panel.toggle}
-                title={t({ id: "editor.hideWhenUnderHint" })}
-              >
-                <input
-                  type="checkbox"
-                  checked={hideWhenUnder}
-                  onChange={(e) => changeHideWhenUnder(e.target.checked)}
-                />
-                <span>
-                  <strong>
-                    <FormattedMessage id="editor.hideWhenUnder" />
-                  </strong>
-                  {!tile?.top && (
-                    <small>
-                      <FormattedMessage id="editor.hideWhenUnderEmpty" />
-                    </small>
-                  )}
-                </span>
-              </label>
-              <button
-                className={`${ui.button} ${ui.danger}`}
-                disabled={!tile?.top}
-                onClick={() => change({ top: null })}
-              >
-                <FormattedMessage id="editor.removeTop" />
-              </button>
-            </section>
-          )}
-
-          {view === "hitbox" && (
-            <section className={panel.section}>
-              <label className={panel.toggle}>
-                <input
-                  ref={(input) => {
-                    if (input) input.indeterminate = blocksPartly;
-                  }}
-                  type="checkbox"
-                  checked={walkable}
-                  onChange={(e) => changeWalkable(e.target.checked)}
-                />
-                <span>
-                  <strong>
-                    <FormattedMessage id="editor.walkable" />
-                  </strong>
-                  <small>
-                    <FormattedMessage
-                      id={
-                        walkable
-                          ? "editor.walkableOn"
-                          : blocksPartly
-                            ? "editor.walkablePartly"
-                            : "editor.walkableOff"
-                      }
-                    />
-                  </small>
-                </span>
-              </label>
-            </section>
-          )}
-
-          {view === "bottom" && (
-            <InteractionOptions
-              painted={!!tile}
-              walkable={walkable}
-              interaction={interaction}
-              world={client.worldName}
-              suggestions={worldNames}
-              onChange={changeInteraction}
-            />
-          )}
-
-          {item && (
-            <section className={panel.section}>
-              <h3 className={panel.heading}>
-                <FormattedMessage id="editor.item" />
-              </h3>
-              <div className={styles.item}>
-                <Thumbnail pixels={item.pixels} />
-                <strong>{item.name}</strong>
-              </div>
-              <button
-                className={`${ui.button} ${ui.danger}`}
-                onClick={() => client.removeItem(cell)}
-              >
-                <FormattedMessage id="editor.removeItem" />
-              </button>
-            </section>
-          )}
-        </div>
-      </div>
-
-      <section className={styles.library}>
-        <h3 className={panel.heading}>
-          <FormattedMessage id={`editor.${pictureLayer}Library`} />{" "}
-          <span className={panel.count}>{libraryItems.length}</span>
-        </h3>
-        {libraryItems.length === 0 ? (
-          <p className={panel.empty}>
-            <FormattedMessage id="editor.libraryEmpty" />
-          </p>
-        ) : (
-          <ul className={panel.libraryGrid}>
-            {libraryItems.map((item) => (
-              <LibraryEntry
-                key={item.id}
-                item={item}
-                current={item.id === basedOn[pictureLayer]}
-                onUse={() => loadLibraryTile(item)}
-                onDelete={() => client.deleteFromLibrary(item.id)}
-              />
-            ))}
-          </ul>
-        )}
-        {showReplaced && (
-          <div className={styles.libraryNote} role="status">
-            <span>
-              <FormattedMessage
-                id="editor.libraryReplaced"
-                values={{ name: replaced.name }}
-              />
-            </span>
-            <button
-              className={`${ui.button} ${ui.tool}`}
-              onClick={history.undo}
-              title={t({ id: "editor.undoHint" })}
-            >
-              <FormattedMessage id="editor.undo" />
-            </button>
-          </div>
-        )}
-        {baseChanged && (
-          <div className={`${styles.libraryNote} ${styles.saveRow}`}>
-            <span className={styles.changedFrom}>
-              <FormattedMessage
-                id="editor.libraryChanged"
-                values={{ name: base.name }}
-              />
-            </span>
-            <button
-              className={`${ui.button} ${confirmUpdate ? ui.danger : ""}`}
-              onClick={updateBase}
-            >
-              <FormattedMessage
-                id={
-                  confirmUpdate
-                    ? "editor.libraryOverwrite"
-                    : "editor.libraryUpdate"
-                }
-              />
-            </button>
-            {confirmUpdate && (
-              <p className={styles.warning} role="alert">
-                <FormattedMessage
-                  id="editor.libraryUpdateHint"
-                  values={{ name: base.name }}
-                />
-              </p>
-            )}
-          </div>
-        )}
-        <form className={styles.saveRow} onSubmit={saveToLibrary}>
-          <input
-            className={`${ui.input} ${styles.saveInput}`}
-            placeholder={t({ id: "editor.libraryNamePlaceholder" })}
-            maxLength={MAX_LIBRARY_NAME}
-            value={libraryName}
-            onChange={(e) => changeLibraryName(e.target.value)}
-            aria-label={t({ id: "editor.libraryNameLabel" })}
-          />
-          <button
-            className={`${ui.button} ${confirmOverwrite ? ui.danger : ""}`}
-            disabled={!libraryName.trim() || !canSave}
+      header={
+        <>
+          <h2 className={panel.title}>
+            <FormattedMessage id={tile ? "editor.tile" : "editor.emptySpot"} />
+          </h2>
+          <span
+            className={panel.badge}
+            title={t({ id: "editor.coordinatesHint" })}
           >
+            <FormattedMessage id="editor.coordinates" values={coordinates} />
+          </span>
+          {origin && (
+            <span className={panel.badge}>
+              <FormattedMessage id="editor.origin" />
+            </span>
+          )}
+          <ModeSwitch mode={mode} onChange={setMode} />
+        </>
+      }
+      onClose={() => client.closeEditor()}
+      footer={
+        <>
+          <button
+            className={`${ui.button} ${ui.danger} ${confirmRemove ? styles.armed : ""}`}
+            onClick={remove}
+            disabled={origin || !tile}
+            title={t({
+              id: origin ? "editor.removeOrigin" : "editor.removeHint",
+            })}
+          >
+            <FontAwesomeIcon icon={faTrashCan} />
             <FormattedMessage
-              id={
-                confirmOverwrite
-                  ? "editor.libraryOverwrite"
-                  : "editor.librarySave"
-              }
+              id={confirmRemove ? "editor.removeConfirm" : "editor.remove"}
             />
           </button>
-          {confirmOverwrite && (
-            <p className={styles.warning} role="alert">
-              <FormattedMessage
-                id="editor.libraryOverwriteHint"
-                values={{ name: libraryName.trim() }}
-              />
-            </p>
-          )}
-        </form>
-      </section>
+          <span className={ui.spacer} />
+          {simple && tips && <Step number={3} />}
+          <button
+            className={`${ui.button} ${ui.primary}`}
+            onClick={() => client.closeEditor()}
+          >
+            <FontAwesomeIcon icon={faCheck} />
+            <FormattedMessage id="editor.done" />
+          </button>
+        </>
+      }
+    >
+      <div
+        className={styles.editor}
+        style={{ width: canvasWidth + SIDE_WIDTH }}
+      >
+        <p className={styles.live}>
+          <FormattedMessage id="editor.live" />
+        </p>
+        {simple && tips && <Tips onHide={hideTips} />}
+        {simple && more.length > 0 && (
+          <div className={styles.more} role="status">
+            <FontAwesomeIcon icon={faCircleInfo} />
+            <div>
+              <strong>
+                <FormattedMessage id="editor.moreTitle" />
+              </strong>
+              <span>
+                <FormattedMessage
+                  id="editor.moreText"
+                  values={{ list: formatList(more, { type: "conjunction" }) }}
+                />
+              </span>
+            </div>
+            <button
+              className={`${ui.button} ${ui.tool}`}
+              onClick={() => setMode("advanced")}
+            >
+              <FormattedMessage id="editor.moreShow" />
+            </button>
+          </div>
+        )}
 
-      <footer className={panel.footer}>
-        <button
-          className={`${ui.button} ${ui.danger}`}
-          onClick={remove}
-          disabled={origin || !tile}
-          title={t({
-            id: origin ? "editor.removeOrigin" : "editor.removeHint",
-          })}
-        >
-          <FormattedMessage
-            id={confirmRemove ? "editor.removeConfirm" : "editor.remove"}
-          />
-        </button>
-        <span className={ui.spacer} />
-        <button className={ui.button} onClick={() => client.closeEditor()}>
-          <FormattedMessage id="editor.close" />
-        </button>
-      </footer>
+        {simple ? (
+          <div className={styles.body}>
+            <div className={styles.canvas} style={{ width: canvasWidth }}>
+              {tile?.top && (
+                <LayerSwitch
+                  layer={view}
+                  onChange={(next) => client.setLayer(next)}
+                />
+              )}
+              {canvas}
+            </div>
+            <div className={styles.side}>
+              <div className={styles.numbered}>
+                {tips && <Step number={1} />}
+                {/* With a layer above there is Erase too: two rows for both
+                    layers, so nothing moves when switching them. */}
+                <ToolButtons tools={tools} large columns={tile?.top ? 2 : 3} />
+              </div>
+              <BrushSizes tools={tools} />
+              <ColorPicker tools={tools} />
+              <section className={panel.section}>
+                <h3 className={panel.heading}>
+                  {tips && <Step number={2} />}
+                  <FormattedMessage id="editor.walk" />
+                </h3>
+                {walkOptions}
+              </section>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div>
+              <LayerTabs
+                layer={view}
+                off={off}
+                onChange={(next) => client.setLayer(next)}
+              />
+              <div className={`${styles.body} ${styles.layerBox}`}>
+                <div className={styles.canvas} style={{ width: canvasWidth }}>
+                  <ToolButtons tools={tools} />
+                  {canvas}
+                  {view === "hitbox" ? (
+                    <p className={styles.noFrames}>
+                      <FormattedMessage id="editor.solidFrames" />
+                    </p>
+                  ) : (
+                    <FrameStrip
+                      frames={allFrames}
+                      tileSize={tileSize}
+                      selected={frame}
+                      painted={!!picture}
+                      onSelect={selectFrame}
+                      onAdd={addFrame}
+                      onDelete={() => deleteFrame(frame)}
+                    />
+                  )}
+                </div>
+                <div className={styles.side}>
+                  <ToolOptions tools={tools} />
+                  {view === "hitbox" ? (
+                    <section className={panel.section}>
+                      <h3 className={panel.heading}>
+                        <FormattedMessage id="editor.hitboxLayer" />
+                      </h3>
+                      <p className={styles.explain}>
+                        <FormattedMessage id={`editor.solid.${walk}`} />
+                      </p>
+                      <p className={styles.explain}>
+                        <FormattedMessage
+                          id="editor.solidHint"
+                          values={HITBOX}
+                        />
+                      </p>
+                    </section>
+                  ) : (
+                    <Fold
+                      title={<FormattedMessage id="editor.animation" />}
+                      value={
+                        animated ? (
+                          <FormattedMessage
+                            id="editor.animationValue"
+                            values={{
+                              count: allFrames.length,
+                              fps: animated.fps,
+                            }}
+                          />
+                        ) : (
+                          <FormattedMessage id="editor.animationOff" />
+                        )
+                      }
+                      {...fold("animation")}
+                    >
+                      <AnimationOptions
+                        animation={animated}
+                        onion={onion}
+                        onStop={stopAnimating}
+                        onFps={changeFps}
+                        onOnion={changeOnion}
+                      />
+                    </Fold>
+                  )}
+                  {view === "top" && (
+                    <Fold
+                      title={<FormattedMessage id="editor.above" />}
+                      value={
+                        <FormattedMessage
+                          id={
+                            !tile?.top
+                              ? "editor.above.none"
+                              : hideWhenUnder
+                                ? "editor.above.fades"
+                                : "editor.above.stays"
+                          }
+                        />
+                      }
+                      {...fold("above")}
+                    >
+                      <label className={styles.check}>
+                        <input
+                          type="checkbox"
+                          checked={hideWhenUnder}
+                          onChange={(e) =>
+                            changeHideWhenUnder(e.target.checked)
+                          }
+                        />
+                        <span>
+                          <FormattedMessage id="editor.hideWhenUnder" />
+                          <small>
+                            <FormattedMessage id="editor.hideWhenUnderHint" />
+                          </small>
+                        </span>
+                      </label>
+                      <p className={styles.explain}>
+                        <FormattedMessage
+                          id={
+                            foot === null
+                              ? "editor.topAlways"
+                              : "editor.topStanding"
+                          }
+                        />
+                      </p>
+                      <button
+                        className={`${ui.button} ${ui.tool} ${ui.danger}`}
+                        disabled={!tile?.top}
+                        onClick={() => change({ top: null })}
+                      >
+                        <FormattedMessage id="editor.removeTop" />
+                      </button>
+                    </Fold>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <section className={panel.section}>
+              <div className={styles.wholeHead}>
+                <h3 className={panel.heading}>
+                  <FormattedMessage id="editor.whole" />
+                </h3>
+                <small>
+                  <FormattedMessage id="editor.wholeHint" />
+                </small>
+              </div>
+              <div className={styles.whole}>
+                <Fold
+                  title={<FormattedMessage id="editor.walk" />}
+                  value={<FormattedMessage id={`editor.walk.${walk}`} />}
+                  {...fold("walk")}
+                >
+                  {walkOptions}
+                </Fold>
+                <Fold
+                  title={<FormattedMessage id="editor.interaction" />}
+                  value={
+                    <FormattedMessage
+                      id={
+                        interaction?.kind !== "portal"
+                          ? `editor.interaction.${interaction?.kind ?? "none"}`
+                          : interaction.world === null
+                            ? "editor.interaction.portalBack"
+                            : "editor.interaction.portalTo"
+                      }
+                      values={{
+                        world:
+                          interaction?.kind === "portal"
+                            ? interaction.world
+                            : null,
+                      }}
+                    />
+                  }
+                  {...fold("interaction")}
+                >
+                  <InteractionOptions
+                    painted={!!tile}
+                    walkable={walkable}
+                    interaction={interaction}
+                    world={client.worldName}
+                    suggestions={worldNames}
+                    onChange={changeInteraction}
+                  />
+                </Fold>
+              </div>
+            </section>
+          </>
+        )}
+
+        {item && (
+          <section className={styles.item}>
+            <Thumbnail pixels={item.pixels} />
+            <span>
+              <small>
+                <FormattedMessage id="editor.item" />
+              </small>
+              <strong>{item.name}</strong>
+            </span>
+            <button
+              className={`${ui.button} ${ui.tool} ${ui.danger}`}
+              onClick={() => client.removeItem(cell)}
+            >
+              <FormattedMessage id="editor.removeItem" />
+            </button>
+          </section>
+        )}
+
+        <SavedTiles
+          library={library}
+          simple={simple}
+          tile={tile ?? null}
+          basedOn={basedOn}
+          filter={filter}
+          replaced={replaced}
+          changed={changed}
+          onFilter={setFilter}
+          onUse={applySaved}
+          onUndo={history.undo}
+          onUpdate={(item) =>
+            client.saveToLibrary(item.name, item.layer, contentOrNew(), item.id)
+          }
+          onSave={save}
+          onDelete={(item) => client.deleteFromLibrary(item.id)}
+        />
+      </div>
     </SidePanel>
   );
 }
 
-function LibraryEntry({
-  item,
-  current,
-  onUse,
-  onDelete,
+function ModeSwitch({
+  mode,
+  onChange,
 }: {
-  item: LibraryItem;
-  /** The layer was painted with it. */
-  current: boolean;
-  onUse: () => void;
-  onDelete: () => void;
+  mode: EditorMode;
+  onChange: (mode: EditorMode) => void;
 }) {
   const { formatMessage: t } = useIntl();
-  const { name } = item;
-  const title = [
-    t({ id: "library.use" }, { name }),
-    item.createdBy && t({ id: "library.by" }, { name: item.createdBy }),
-    item.layer === "bottom" &&
-      !item.walkable &&
-      t({ id: "library.notWalkable" }),
-  ];
-  const [armed, setArmed] = useArmed();
-
   return (
-    <li className={panel.entry}>
-      <button
-        className={`${panel.entryUse} ${current ? styles.current : ""}`}
-        aria-current={current}
-        onClick={onUse}
-        title={title.filter(Boolean).join(" · ")}
-      >
-        <Thumbnail pixels={item.pixels} animation={item.animation} />
-        <span className={panel.entryName}>{name}</span>
-      </button>
-      <button
-        className={`${styles.entryDelete} ${armed ? styles.armed : ""}`}
-        onClick={() => (armed ? onDelete() : setArmed(true))}
-        aria-label={t(
-          { id: armed ? "library.deleteConfirm" : "library.delete" },
-          { name },
-        )}
-        title={t({
-          id: armed ? "library.deleteConfirmHint" : "library.deleteHint",
-        })}
-      >
-        {armed ? <FormattedMessage id="library.deleteArmed" /> : "×"}
-      </button>
-    </li>
+    <div
+      className={styles.modes}
+      role="group"
+      aria-label={t({ id: "editor.mode" })}
+    >
+      {(["simple", "advanced"] as const).map((id) => (
+        <button
+          key={id}
+          className={`${ui.button} ${ui.tool}`}
+          aria-pressed={mode === id}
+          title={t({ id: `editor.${id}Hint` })}
+          onClick={() => onChange(id)}
+        >
+          <FormattedMessage id={`editor.${id}`} />
+        </button>
+      ))}
+    </div>
   );
 }
+
+/** The first steps, with numbers that are also at what they are about. */
+function Tips({ onHide }: { onHide: () => void }) {
+  return (
+    <section className={styles.tips}>
+      <strong>
+        <FormattedMessage id="editor.tips" />
+      </strong>
+      <ol>
+        <li>
+          <FormattedMessage id="editor.tips.paint" />
+        </li>
+        <li>
+          <FormattedMessage id="editor.tips.walk" />
+        </li>
+        <li>
+          <FormattedMessage id="editor.tips.done" />
+        </li>
+      </ol>
+      <div>
+        <span>
+          <FormattedMessage id="editor.tips.advanced" />
+        </span>
+        <button className={`${ui.button} ${ui.tool}`} onClick={onHide}>
+          <FormattedMessage id="editor.tips.hide" />
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const Step = ({ number }: { number: number }) => (
+  <span className={styles.step} aria-hidden>
+    {number}
+  </span>
+);

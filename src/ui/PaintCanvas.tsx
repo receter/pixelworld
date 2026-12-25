@@ -1,16 +1,11 @@
-import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
-  faEraser,
-  faEyeDropper,
-  faFillDrip,
-  faMoon,
-  faPencil,
-  faSquareDashed,
-  faSun,
+  faRotateLeft,
+  faRotateRight,
 } from "@fortawesome/sharp-solid-svg-icons";
 import {
   type PointerEvent,
+  type ReactNode,
   useEffect,
   useEffectEvent,
   useRef,
@@ -31,24 +26,13 @@ import {
   regionBetween,
 } from "../game/paint.ts";
 import type { Rgba } from "../game/pixels.ts";
-import { BrushBar } from "./BrushBar.tsx";
 import { drawFrame, drawGrid, drawGuide, drawOutline } from "./canvasMarks.ts";
 import styles from "./PaintCanvas.module.css";
 import { SelectionBar } from "./SelectionBar.tsx";
 import ui from "./ui.module.css";
 import type { History } from "./useHistory.ts";
-import type { PaintTools, Tool } from "./usePaintTools.ts";
+import type { PaintTools } from "./usePaintTools.ts";
 import { useSelection } from "./useSelection.ts";
-
-const ICONS: Record<Tool, IconDefinition> = {
-  pencil: faPencil,
-  eraser: faEraser,
-  fill: faFillDrip,
-  darken: faMoon,
-  lighten: faSun,
-  picker: faEyeDropper,
-  select: faSquareDashed,
-};
 
 /** Wheel deltas in pixels, see onWheel. */
 const WHEEL_LINE = 20;
@@ -106,9 +90,11 @@ interface Props {
   /** A row to mark with a dashed line, in pixels from the top. */
   guide?: number | null;
   history: History;
+  /** Shown over the canvas, without taking clicks from it. */
+  children?: ReactNode;
 }
 
-/** A large grid to paint on, with a one pixel border around it, and its tools. */
+/** A large grid to paint on, with a one pixel border around it, and undo under it. */
 export function PaintCanvas({
   tools,
   tileSize,
@@ -122,6 +108,7 @@ export function PaintCanvas({
   target = "",
   guide = null,
   history,
+  children,
 }: Props) {
   const { formatMessage: t } = useIntl();
   const { tool } = tools;
@@ -428,38 +415,6 @@ export function PaintCanvas({
 
   return (
     <>
-      <div className={ui.toolbar}>
-        {tools.tools.map(({ id, key }) => (
-          <button
-            key={id}
-            className={`${ui.button} ${ui.tool} ${styles.toolIcon}`}
-            aria-pressed={tool === id}
-            onClick={() => tools.setTool(id)}
-            aria-label={t({ id: `editor.${id}` })}
-            title={`${t({ id: `editor.${id}` })} (${key})`}
-          >
-            <FontAwesomeIcon icon={ICONS[id]} />
-          </button>
-        ))}
-        <span className={ui.spacer} />
-        <button
-          className={`${ui.button} ${ui.tool}`}
-          onClick={history.undo}
-          disabled={!history.canUndo}
-          title={t({ id: "editor.undoHint" })}
-        >
-          <FormattedMessage id="editor.undo" />
-        </button>
-        <button
-          className={`${ui.button} ${ui.tool}`}
-          onClick={history.redo}
-          disabled={!history.canRedo}
-          title={t({ id: "editor.redoHint" })}
-        >
-          <FormattedMessage id="editor.redo" />
-        </button>
-      </div>
-      <BrushBar tools={tools} />
       <div className={styles.gridFrame}>
         <canvas
           ref={gridRef}
@@ -496,6 +451,32 @@ export function PaintCanvas({
             />
           ))}
         </div>
+        {children}
+      </div>
+      <div className={styles.history}>
+        <button
+          className={`${ui.button} ${ui.tool}`}
+          onClick={history.undo}
+          disabled={!history.canUndo}
+          title={t({ id: "editor.undoHint" })}
+        >
+          <FontAwesomeIcon icon={faRotateLeft} />
+          <FormattedMessage id="editor.undo" />
+        </button>
+        <button
+          className={`${ui.button} ${ui.tool}`}
+          onClick={history.redo}
+          disabled={!history.canRedo}
+          title={t({ id: "editor.redoHint" })}
+        >
+          <FontAwesomeIcon icon={faRotateRight} />
+          <FormattedMessage id="editor.redo" />
+        </button>
+        {tools.mode !== "mask" && (
+          <small title={t({ id: "editor.pickHint" })}>
+            <FormattedMessage id="editor.pickShort" />
+          </small>
+        )}
       </div>
       <SelectionBar selection={selecting} tileSize={tileSize} />
     </>

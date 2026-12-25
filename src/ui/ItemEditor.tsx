@@ -20,6 +20,7 @@ import styles from "./Items.module.css";
 import { PaintCanvas } from "./PaintCanvas.tsx";
 import panel from "./SidePanel.module.css";
 import { SidePanel } from "./SidePanel.tsx";
+import { ToolButtons } from "./ToolButtons.tsx";
 import { ToolOptions } from "./ToolOptions.tsx";
 import ui from "./ui.module.css";
 import { useArmed } from "./useArmed.ts";
@@ -139,6 +140,7 @@ export function ItemEditor({
           className={panel.canvasColumn}
           style={{ width: (tileSize + 2) * cellSize }}
         >
+          <ToolButtons tools={tools} />
           {/* Not while hidden, because it listens to keys. */}
           {!hidden && (
             <PaintCanvas
@@ -154,9 +156,6 @@ export function ItemEditor({
               history={history}
             />
           )}
-          <p className={panel.hint}>
-            <FormattedMessage id="items.pickHint" />
-          </p>
         </div>
 
         <div className={panel.side}>

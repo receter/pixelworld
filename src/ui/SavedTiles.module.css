@@ -1,0 +1,196 @@
+.saved {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.filters {
+  display: flex;
+}
+
+.filters button + button {
+  border-left-width: 0;
+}
+
+.filters button {
+  padding: 4px 8px;
+}
+
+.save {
+  padding: 4px 10px;
+}
+
+.kind {
+  flex: none;
+  shape-rendering: crispEdges;
+  width: 12px;
+  height: 12px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* On the picture, across from the button to delete it. */
+.mark {
+  position: absolute;
+  top: 40px;
+  right: 6px;
+  border: 1px solid #000;
+  background: var(--panel);
+  padding: 1px;
+  color: var(--gold);
+  line-height: 0;
+}
+
+.delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+  cursor: pointer;
+  border: 1px solid #000;
+  border-radius: 0;
+  background: var(--panel-raised);
+  padding: 0 4px;
+  min-width: 18px;
+  height: 18px;
+  color: #ff9b80;
+  font-size: 11px;
+  line-height: 1;
+}
+
+li:hover .delete,
+.delete:focus-visible,
+.armed {
+  opacity: 1;
+}
+
+.armed {
+  background: var(--red);
+  color: #1a0700;
+  font-weight: 700;
+}
+
+/* The tile comes from it. */
+.current,
+.current:hover {
+  border-color: var(--gold);
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px dashed var(--line);
+  padding: 6px 8px;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.note span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Saving */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid var(--line);
+  background: #1c1a26;
+  padding: 10px;
+  /* Not behind the footer when it scrolls into view. */
+  scroll-margin-bottom: 90px;
+}
+
+.nameRow {
+  display: flex;
+  gap: 6px;
+}
+
+.nameRow input {
+  flex: 1;
+  min-width: 0;
+}
+
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.kinds legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 12px;
+}
+
+.kinds label {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  border: 2px solid var(--line);
+  background: var(--panel-raised);
+  padding: 6px 8px;
+}
+
+.kinds label:has(input:checked) {
+  border-color: var(--gold);
+  background: #2a2615;
+}
+
+.kinds label:has(input:focus-visible) {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.kinds input {
+  position: absolute;
+  opacity: 0;
+}
+
+.kinds canvas {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.kinds span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kinds strong {
+  font-size: 12px;
+}
+
+.kinds small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.warning {
+  margin: 0;
+  color: #ff9b80;
+  font-size: 12px;
+}

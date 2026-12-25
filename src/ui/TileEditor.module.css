@@ -1,68 +1,233 @@
-.interactionText {
-  width: 100%;
-  resize: vertical;
-}
-
-.library {
+.editor {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  /* Takes the panel's width, but many tiles never make the panel wider. */
-  contain: inline-size;
-  border-top: 2px solid var(--line);
-  padding-top: 12px;
+  gap: 14px;
+  max-width: calc(100vw - 68px);
 }
 
-.entryDelete {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  opacity: 0;
-  cursor: pointer;
-  border: 1px solid #000;
-  border-radius: 0;
-  background: var(--panel-raised);
-  padding: 0 4px;
-  min-width: 18px;
-  height: 18px;
-  font-size: 11px;
-  line-height: 1;
-}
-
-li:hover .entryDelete,
-.entryDelete:focus-visible,
-.armed {
-  opacity: 1;
-}
-
-.armed {
-  background: var(--red);
-  color: #1a0700;
-  font-weight: 700;
-}
-
-.saveRow {
+.live {
   display: flex;
-  position: relative;
+  align-items: center;
   gap: 6px;
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 
-.saveInput {
-  flex: 1;
+.live::before {
+  background: var(--green);
+  width: 8px;
+  height: 8px;
+  content: "";
+}
+
+.modes {
+  display: flex;
+  margin-left: auto;
+}
+
+/* The close button comes right after it. */
+.modes + button {
+  margin-left: 0;
+}
+
+.modes button {
+  padding: 4px 10px;
+  min-height: 32px;
+}
+
+.modes button + button {
+  border-left-width: 0;
+}
+
+/* Under each other where they don't fit next to each other. */
+.body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.canvas {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.side {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
 }
 
-/* Above the button, so it is in view and the button stays under the pointer. */
-.warning {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  left: 0;
+/* The frame the layer tabs stand on. */
+.layerBox {
+  border: 2px solid #5a5874;
+  background: #1c1a26;
+  padding: 12px;
+}
+
+.noFrames {
+  display: flex;
+  align-items: center;
   margin: 0;
-  border: 2px solid var(--red);
-  background: var(--panel-raised);
-  padding: 8px 10px;
-  color: #ff9b80;
+  min-height: 36px;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.explain {
+  margin: 0;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.check input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--gold);
+}
+
+.check small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* What the tile has once, whatever layer is painted */
+
+.wholeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.wholeHead small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.whole {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: start;
+  gap: 8px;
+}
+
+/* Over the canvas of an empty cell */
+
+.emptySpot {
+  display: flex;
+  position: absolute;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  inset: 0;
+  padding: 40px;
+  pointer-events: none;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: center;
+}
+
+.emptySpot strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+/* Notes at the top of the simple editor */
+
+.tips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid var(--gold);
+  background: #241f10;
+  padding: 10px 14px;
+}
+
+.tips > strong {
+  color: var(--gold);
+}
+
+.tips ol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.tips > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tips > div span {
+  flex: 1;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.numbered {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.step {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  border: 2px solid #000;
+  background: var(--gold);
+  width: 20px;
+  height: 20px;
+  color: #1d1600;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 2px solid #3d9be0;
+  background: #101c2c;
+  padding: 8px 12px;
+}
+
+.more svg {
+  color: #7ccdf2;
+  font-size: 16px;
+}
+
+.more div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.more div span {
+  color: var(--soft);
   font-size: 12px;
 }
 
@@ -72,32 +237,32 @@ li:hover .entryDelete,
   display: flex;
   align-items: center;
   gap: 10px;
+  border: 2px solid var(--line);
+  padding: 6px 8px;
+}
+
+.item canvas {
+  width: 32px;
+  height: 32px;
+}
+
+.item span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-/* Under the library: what using a tile replaced, and what changed since */
-
-.libraryNote {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.item small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
 }
 
-.libraryNote > span {
-  flex: 1;
-  min-width: 0;
-}
-
-.changedFrom {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The library tile the layer was painted with */
-.current,
-.current:hover {
-  border-color: var(--gold);
+.armed,
+.armed:hover:not(:disabled) {
+  border-color: #000;
+  background: var(--red);
+  color: #1a0700;
+  font-weight: 700;
 }

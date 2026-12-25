@@ -26,6 +26,8 @@ interface Props {
   side?: "left" | "right";
   onClose: () => void;
   children: ReactNode;
+  /** Stays in view at the bottom while the panel scrolls. */
+  footer?: ReactNode;
 }
 
 /** A panel at the side of the screen, with a title and a close button. */
@@ -39,6 +41,7 @@ export function SidePanel({
   side = "right",
   onClose,
   children,
+  footer,
 }: Props) {
   const { formatMessage: t } = useIntl();
 
@@ -102,6 +105,11 @@ export function SidePanel({
         </button>
       </header>
       {children}
+      {footer && (
+        <div className={styles.fixedFooter}>
+          <footer className={styles.footer}>{footer}</footer>
+        </div>
+      )}
     </aside>
   );
 }

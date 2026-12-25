@@ -1,0 +1,74 @@
+/* The tabs stand on the frame below, whose border the chosen one opens. */
+.tabs {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: -2px;
+}
+
+.tabs > div {
+  display: flex;
+  gap: 4px;
+}
+
+.tabs > small {
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tab {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  cursor: pointer;
+  border: 2px solid var(--line);
+  border-bottom-color: #5a5874;
+  background: var(--panel-raised);
+  padding: 5px 12px;
+  color: var(--soft);
+  text-align: left;
+}
+
+.tab small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tab:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tab[aria-pressed="true"] {
+  z-index: 1;
+  box-shadow: inset 0 3px 0 var(--gold);
+  border-color: #5a5874;
+  border-bottom-color: #1c1a26;
+  background: #1c1a26;
+  color: var(--ink);
+}
+
+.switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.switch button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: 4px 8px;
+}
+
+.switch small {
+  font-weight: 400;
+  font-size: 11px;
+}

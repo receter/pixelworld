@@ -51,7 +51,7 @@ export function ColorPicker({ tools }: { tools: PaintTools }) {
       <div className={styles.current}>
         <label
           className={styles.currentSwatch}
-          title={t({ id: "editor.anyColor" })}
+          title={`${t({ id: "editor.anyColor" })} (${color})`}
         >
           <span style={{ background: color }} />
           <input
@@ -62,17 +62,16 @@ export function ColorPicker({ tools }: { tools: PaintTools }) {
             aria-label={t({ id: "editor.customColor" })}
           />
         </label>
-        <code>{color}</code>
+        <div className={styles.recent}>
+          <small>
+            <FormattedMessage
+              id={recent.length > 0 ? "editor.recent" : "editor.anyColor"}
+            />
+          </small>
+          <Swatches colors={recent} current={color} onPick={chooseColor} />
+        </div>
       </div>
       <Swatches colors={PALETTE} current={color} onPick={chooseColor} />
-      {recent.length > 0 && (
-        <>
-          <h4 className={styles.subheading}>
-            <FormattedMessage id="editor.recent" />
-          </h4>
-          <Swatches colors={recent} current={color} onPick={chooseColor} />
-        </>
-      )}
     </section>
   );
 }

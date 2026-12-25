@@ -62,9 +62,6 @@ export function InteractionOptions({
 
   return (
     <section className={panel.section}>
-      <h3 className={panel.heading}>
-        <FormattedMessage id="editor.interaction" />
-      </h3>
       <div className={styles.kinds} role="group">
         {KINDS.map((option) => (
           <button

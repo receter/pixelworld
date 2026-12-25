@@ -59,6 +59,10 @@ export interface Brush {
 }
 const DEFAULT_BRUSH: Brush = { size: 1, shape: "round" };
 
+/** The simple editor has few tools, three sizes, and no shapes or strengths. */
+const SIMPLE_TOOLS: Tool[] = ["pencil", "eraser", "fill", "picker"];
+export const SIMPLE_SIZES = [1, 2, 4] as const;
+
 const isBrushTool = (tool: Tool): tool is BrushTool =>
   (BRUSH_TOOLS as readonly Tool[]).includes(tool);
 
@@ -106,8 +110,19 @@ const MODE_TOOLS: Record<PaintMode, Tool[]> = {
   mask: ["pencil", "eraser"],
 };
 
-/** The chosen tool and color. A mask is painted in `maskColor`. */
-export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
+/** The largest size of the simple editor that isn't larger than this one. */
+const simpleSize = (size: number) =>
+  SIMPLE_SIZES.findLast((simple) => simple <= size) ?? SIMPLE_SIZES[0];
+
+/**
+ * The chosen tool and color. A mask is painted in `maskColor`. With `simple`,
+ * there are fewer tools and options, but the ones chosen for the others stay.
+ */
+export function usePaintTools(
+  mode: PaintMode,
+  maskColor: Rgba,
+  simple = false,
+) {
   const [chosenTool, setTool] = useState<Tool>("pencil");
   const [color, setColor] = useState(() => readJson(COLOR_KEY, "#6abe30"));
   const [recent, setRecent] = useState<string[]>(() =>
@@ -126,15 +141,21 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
     localStorage.setItem(BRUSHES_KEY, JSON.stringify(brushes));
   }, [color, recent, strengths, brushes]);
 
-  const tools = TOOLS.filter(({ id }) => MODE_TOOLS[mode].includes(id));
+  const tools = TOOLS.filter(
+    ({ id }) =>
+      MODE_TOOLS[mode].includes(id) && (!simple || SIMPLE_TOOLS.includes(id)),
+  );
   const tool = tools.some(({ id }) => id === chosenTool)
     ? chosenTool
     : "pencil";
   // Mask pixels are on or off, so the eraser has no strength there.
   const strengthTool = mode !== "mask" && isStrengthTool(tool) ? tool : null;
-  const strength = strengthTool && strengths[strengthTool];
+  const strength = strengthTool && (simple ? 100 : strengths[strengthTool]);
   const brushTool = isBrushTool(tool) ? tool : null;
-  const brush = brushTool ? brushes[brushTool] : DEFAULT_BRUSH;
+  const chosenBrush = brushTool ? brushes[brushTool] : DEFAULT_BRUSH;
+  const brush: Brush = simple
+    ? { size: simpleSize(chosenBrush.size), shape: "square" }
+    : chosenBrush;
   const changeBrush = (changes: Partial<Brush>) => {
     if (!brushTool) return;
     setBrushes((all) => ({
@@ -170,7 +191,15 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
     stepBrushSize(by: number) {
       if (!brushTool) return;
       setBrushes((all) => {
-        const size = Math.min(MAX_BRUSH, Math.max(1, all[brushTool].size + by));
+        const old = all[brushTool].size;
+        const size = simple
+          ? SIMPLE_SIZES.at(
+              Math.min(
+                SIMPLE_SIZES.length - 1,
+                Math.max(0, SIMPLE_SIZES.indexOf(simpleSize(old)) + by),
+              ),
+            )!
+          : Math.min(MAX_BRUSH, Math.max(1, old + by));
         return { ...all, [brushTool]: { ...all[brushTool], size } };
       });
     },
@@ -181,12 +210,14 @@ export function usePaintTools(mode: PaintMode, maskColor: Rgba) {
     paint,
     /** What a stroke of the current tool makes of a pixel. */
     change(old: Rgba): Rgba {
-      if (!strengthTool) return paint;
-      return STRENGTH_TOOLS[strengthTool](old, strengths[strengthTool] / 100);
+      if (!strengthTool || strength === null) return paint;
+      return STRENGTH_TOOLS[strengthTool](old, strength / 100);
     },
     chooseColor(hex: string) {
       setColor(hex);
-      if (tool === "picker" || tool === "select") setTool("pencil");
+      if (tool === "picker" || tool === "select" || strengthTool) {
+        setTool("pencil");
+      }
     },
     /** Takes over a color from the canvas. */
     pickColor(picked: Rgba) {

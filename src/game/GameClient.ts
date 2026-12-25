@@ -16,6 +16,7 @@ import {
   type ItemKind,
   type Layer,
   type LibraryItem,
+  type LibraryKind,
   type PlacedItem,
   type PlayerState,
   type ServerMessage,
@@ -1241,7 +1242,7 @@ export class GameClient {
   }
 
   /**
-   * On an empty cell, gives it the bottom layer used last from the library,
+   * On an empty cell, puts the tile used last from the library there,
    * through the tile editor the first click opened, so it can be undone.
    */
   doubleClickCell(cell: Cell) {
@@ -1249,7 +1250,7 @@ export class GameClient {
     if (mode !== "edit" || !canBuild(world?.access ?? null) || itemView) return;
     const here = selected?.x === cell.x && selected.y === cell.y;
     if (!here || this.getTile(cell.x, cell.y)) return;
-    const item = this.lastBottomTile();
+    const item = this.lastUsedTile();
     if (item && !this.onLibraryTile?.(cell, item)) {
       this.pendingLibraryTile = { cell, item, at: performance.now() };
     }
@@ -1270,13 +1271,14 @@ export class GameClient {
   }
 
   /** Uses not sorted in yet first, then the order the library is in. */
-  private lastBottomTile(): LibraryItem | undefined {
-    const bottom = this.ui.library.filter(({ layer }) => layer === "bottom");
+  private lastUsedTile(): LibraryItem | undefined {
+    // Only a top layer doesn't make a tile.
+    const tiles = this.ui.library.filter(({ layer }) => layer !== "top");
     for (const id of this.usedTiles.toReversed()) {
-      const item = bottom.find((candidate) => candidate.id === id);
+      const item = tiles.find((candidate) => candidate.id === id);
       if (item) return item;
     }
-    return bottom[0];
+    return tiles[0];
   }
 
   private select(cell: Cell) {
@@ -1367,29 +1369,30 @@ export class GameClient {
     }
   }
 
-  /** Saves one layer of a cell, over the library tile `replaces` if given. */
+  /**
+   * Saves a cell or one layer of it, over the library tile `replaces` if given.
+   */
   saveToLibrary(
     name: string,
-    layer: Layer,
+    layer: LibraryKind,
     content: NonNullable<TileContent>,
     replaces: number | null,
   ) {
     const { pixels, animation, walkable, hitbox } = content;
     const top = encodeTop(content.top);
-    if (layer === "bottom") {
-      this.send({
-        t: "librarySave",
-        name,
-        replaces,
-        layer,
-        pixels: encodePixels(pixels),
-        animation: encodeAnimation(animation),
-        walkable,
-        hitbox: hitbox && encodePixels(hitbox),
-      });
-    } else if (top) {
-      this.send({ t: "librarySave", name, replaces, layer, ...top });
+    const save = { t: "librarySave", name, replaces } as const;
+    if (layer === "top") {
+      if (top) this.send({ ...save, layer, ...top });
+      return;
     }
+    const ground = {
+      pixels: encodePixels(pixels),
+      animation: encodeAnimation(animation),
+      walkable,
+      hitbox: hitbox && encodePixels(hitbox),
+    };
+    if (layer === "bottom") this.send({ ...save, layer, ...ground });
+    else this.send({ ...save, layer, ...ground, top });
   }
 
   /** Tells the server that the player painted with a library tile. */
@@ -1476,7 +1479,7 @@ export function decodeTop(top: TopLayer): TopContent {
   };
 }
 
-function encodeTop(top: TopContent | null): TopLayer | null {
+export function encodeTop(top: TopContent | null): TopLayer | null {
   return (
     top && {
       pixels: encodePixels(top.pixels),

@@ -14,6 +14,7 @@ import styles from "./MainMenu.module.css";
 import { PaintCanvas } from "./PaintCanvas.tsx";
 import panel from "./SidePanel.module.css";
 import { SidePanel } from "./SidePanel.tsx";
+import { ToolButtons } from "./ToolButtons.tsx";
 import { ToolOptions } from "./ToolOptions.tsx";
 import ui from "./ui.module.css";
 import { useCellSize } from "./useCellSize.ts";
@@ -202,6 +203,7 @@ function AvatarEditor({
         className={panel.canvasColumn}
         style={{ width: (AVATAR_SIZE + 2) * cellSize }}
       >
+        <ToolButtons tools={tools} />
         <PaintCanvas
           tools={tools}
           tileSize={AVATAR_SIZE}

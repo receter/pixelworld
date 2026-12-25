@@ -12,8 +12,8 @@ import type {
   InventoryEntry,
   Item,
   ItemKind,
-  Layer,
   LibraryItem,
+  LibraryKind,
   Member,
   PlacedItem,
   TileData,
@@ -101,7 +101,10 @@ CREATE TABLE IF NOT EXISTS library (
   hitbox     BLOB,
   layer      TEXT    NOT NULL DEFAULT 'bottom',
   frames     BLOB,
-  fps        INTEGER
+  fps        INTEGER,
+  above_pixels BLOB,
+  above_frames BLOB,
+  above_fps    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS library_uses (
@@ -158,7 +161,7 @@ export const DB_FILE =
 const USER_COLUMNS =
   "id, name, password_hash, created_at, google_id, blocked_at, avatar, character";
 const LIBRARY_COLUMNS =
-  "l.id, l.name, l.layer, l.pixels, l.frames, l.fps, l.walkable, l.hitbox, l.top_hide, u.name AS created_by_name";
+  "l.id, l.name, l.layer, l.pixels, l.frames, l.fps, l.walkable, l.hitbox, l.top_hide, l.above_pixels, l.above_frames, l.above_fps, u.name AS created_by_name";
 const TILE_COLUMNS =
   "x, y, pixels, frames, fps, walkable, hitbox, interaction, top_pixels, top_hide, top_frames, top_fps";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -221,13 +224,16 @@ export interface StoredTile {
   top: StoredTop | null;
 }
 
+type StoredGround = Pick<
+  StoredTile,
+  "pixels" | "animation" | "walkable" | "hitbox"
+>;
+
 /** What a library tile holds, with its pixels as bytes. See LibraryContent. */
 export type StoredLibraryContent =
-  | ({ layer: "bottom" } & Pick<
-      StoredTile,
-      "pixels" | "animation" | "walkable" | "hitbox"
-    >)
-  | ({ layer: "top" } & StoredTop);
+  | ({ layer: "bottom" } & StoredGround)
+  | ({ layer: "top" } & StoredTop)
+  | ({ layer: "whole" } & StoredGround & Pick<StoredTile, "top">);
 
 /** Both are null when there is no top layer; top_fps without animation. */
 interface TopColumns {
@@ -256,12 +262,20 @@ interface TileRow extends TopColumns, AnimationColumns {
 interface LibraryRow extends AnimationColumns {
   id: number;
   name: string;
-  layer: Layer;
+  layer: LibraryKind;
   pixels: Uint8Array;
-  /** Walkable and hitbox are only used on the bottom layer, top_hide on the top. */
+  /** Walkable and hitbox aren't used by a top layer. */
   walkable: number;
   hitbox: Uint8Array | null;
+  /** Of the top layer, whether it is on its own or part of a whole tile. */
   top_hide: number | null;
+  /**
+   * The top layer of a whole tile. Not called top_pixels as in tiles, which is
+   * how splitLibraryTiles recognizes databases from before the kinds.
+   */
+  above_pixels: Uint8Array | null;
+  above_frames: Uint8Array | null;
+  above_fps: number | null;
   created_by_name: string | null;
 }
 
@@ -306,7 +320,10 @@ export class Store {
     this.addMissingColumn("library", "layer", "TEXT NOT NULL DEFAULT 'bottom'");
     for (const [table, columns] of [
       ["tiles", ["frames", "fps", "top_frames", "top_fps"]],
-      ["library", ["frames", "fps"]],
+      [
+        "library",
+        ["frames", "fps", "above_pixels", "above_frames", "above_fps"],
+      ],
     ] as const) {
       for (const column of columns) {
         this.addMissingColumn(
@@ -820,7 +837,7 @@ export class Store {
   }
 
   /**
-   * Overwrites the tile with the id `replaces` if it has this name and layer.
+   * Overwrites the tile with the id `replaces` if it has this name and kind.
    * Otherwise adds a new one.
    */
   saveLibraryItem(
@@ -831,21 +848,27 @@ export class Store {
     replaces: number | null,
   ): LibraryItem {
     const { layer, pixels, animation } = content;
-    const bottom = content.layer === "bottom" ? content : null;
-    const top = content.layer === "top" ? content : null;
+    const ground = content.layer === "top" ? null : content;
+    const above = content.layer === "whole" ? content.top : null;
+    const top = content.layer === "top" ? content : above;
+    const [abovePixels, , aboveFrames, aboveFps] = topColumns(above);
     const values = [
       pixels,
       ...animationColumns(animation),
-      bottom?.walkable === false ? 0 : 1,
-      bottom?.hitbox ?? null,
+      ground?.walkable === false ? 0 : 1,
+      ground?.hitbox ?? null,
       top && (top.hideWhenUnder ? 1 : 0),
+      abovePixels,
+      aboveFrames,
+      aboveFps,
       userId,
       Date.now(),
     ];
     const updated = this.db
       .prepare(
         `UPDATE library SET pixels = ?, frames = ?, fps = ?, walkable = ?,
-           hitbox = ?, top_hide = ?, created_by = ?, created_at = ?
+           hitbox = ?, top_hide = ?, above_pixels = ?, above_frames = ?,
+           above_fps = ?, created_by = ?, created_at = ?
          WHERE id = ? AND world_id = ? AND name = ? AND layer = ?`,
       )
       .run(...values, replaces, worldId, name, layer);
@@ -854,9 +877,10 @@ export class Store {
       id = this.db
         .prepare(
           `INSERT INTO library
-             (pixels, frames, fps, walkable, hitbox, top_hide, created_by,
-              created_at, world_id, name, layer)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (pixels, frames, fps, walkable, hitbox, top_hide, above_pixels,
+              above_frames, above_fps, created_by, created_at, world_id, name,
+              layer)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(...values, worldId, name, layer).lastInsertRowid;
     }
@@ -1145,10 +1169,17 @@ function libraryItemFromRow(row: LibraryRow): LibraryItem {
   if (row.layer === "top") {
     return { ...item, layer: "top", hideWhenUnder: row.top_hide === 1 };
   }
-  return {
+  const ground = {
     ...item,
-    layer: "bottom",
     walkable: row.walkable === 1,
     hitbox: row.hitbox && toBase64(row.hitbox),
   };
+  if (row.layer === "bottom") return { ...ground, layer: "bottom" };
+  const top = topFromRow({
+    top_pixels: row.above_pixels,
+    top_hide: row.top_hide,
+    top_frames: row.above_frames,
+    top_fps: row.above_fps,
+  });
+  return { ...ground, layer: "whole", top };
 }

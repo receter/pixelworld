@@ -4,7 +4,7 @@ A multiplayer top-down pixel world in the browser. Players walk around a
 tile map and build it together: every cell starts as empty black void, except
 the green origin tile at `0, 0` where everyone spawns. In edit mode any cell
 can be painted in a small pixel editor, marked walkable or not, and saved to a
-shared tile library.
+shared collection of saved tiles.
 
 ## Run it
 
@@ -170,8 +170,8 @@ Who may not enter a world, or is blocked in `world1`, lands in `world1` or else 
 world of their own. A player can create 10 worlds and subworlds an hour and 100 a
 week. A subworld, such
 as `castle.dungeon` in `castle`, is created from its overworld's menu; it has the same
-tile size and shares the overworld's tile library. A tile can be a portal (in the tile
-editor, "When used"): with `F` it takes players to the origin of another world or of a
+tile size and shares the overworld's saved tiles. A tile can be a portal (in the tile
+editor, "When a player presses F"): with `F` it takes players to the origin of another world or of a
 subworld of the same one. In a subworld a portal can also lead "Back": to where the
 player stood when they took a portal in, or to the overworld's origin. That is why
 players only enter subworlds through portals; who may build there can also enter them
@@ -179,75 +179,93 @@ from the menu. Travelling between overworlds pixelates the
 screen, within one an iris closes and opens.
 
 **Menu:** your round profile picture at the top right opens the main menu. There you
-draw the picture, with the same tools as a bottom layer (only the circle shows), see how
+draw the picture, with the same tools as the ground of a tile (only the circle shows), see how
 you sign in, choose what your character looks like, connect Google, switch the
 language, open the privacy policy and terms, and log out.
 
 **Edit mode:** click a cell to open the tile editor, drag or use WASD to pan,
 mouse wheel to zoom, `T` or `Esc` to go back to play mode. What players can't walk
-on is tinted red. Double-click an empty cell to give it the bottom layer you used last
-from the library. The tool and its settings stay while you go from cell to cell, until
-you close the editor.
+on is tinted red. Double-click an empty cell to put the saved tile you used last there.
+The tool and its settings stay while you go from cell to cell, until you close the
+editor.
 
 **Tile editor:** everything you paint appears in the world right away, for
-everyone. Pencil (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
+everyone. It has two modes, and remembers in the browser which one you use:
+
+- **Simple**, where everyone starts, has Draw, Fill and Pick color, three brush sizes,
+  and one question: do players walk over the tile or bump into it? If the tile has
+  something above, you can switch between Ground and Above. Saved tiles always replace
+  the whole tile. A tile with more than that says so and leads to Advanced.
+- **Advanced** adds the layers as tabs (Ground, Above, Solid area), more tools,
+  animation, messages and portals, and the kinds of saved tiles.
+
+Switching never changes the tile.
+
+**Painting:** Draw (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
 pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. Dragging
 with fill fills every area it crosses. Darken (`K`)
-and lighten (`L`) are for shadows and light; the top layer also has an eraser (`E`),
+and lighten (`L`) are for shadows and light; the layer above also has an eraser (`E`),
 because only it can be transparent. These three have a strength instead of a color,
-and change every pixel once per stroke. Pencil, eraser, darken and lighten each have
+and change every pixel once per stroke. Draw, erase, darken and lighten each have
 their own brush, round or square and 1 to 16 pixels wide; `[` and `]` or the scroll
 wheel over the canvas make it smaller and larger.
 Select (`M`) drags out a rectangle; `Ctrl+A` selects everything. Drag the selection to
-move it: on the top layer it leaves a hole, on the bottom layer, which can't have holes,
+move it: above it leaves a hole, on the ground, which can't have holes,
 the original stays. While something is selected, painting and filling started inside it
-stay inside, and started outside stay outside. `Delete` empties the selection on the top
-layer. `Ctrl+C` copies the selection, or the whole layer, to the clipboard as a picture
+stay inside, and started outside stay outside. `Delete` empties the selection on the layer
+above. `Ctrl+C` copies the selection, or the whole layer, to the clipboard as a picture
 with one pixel per pixel, and `Ctrl+V` pastes any picture: from the other layer, another
 tile, the item editor, another window or another app. A copy from pixelworld lands where
 it came from, any other picture covers the tile. Drag it into place and scale it under
 the canvas, then press Enter or click next to it. `Esc` cancels. The one pixel border around the tile shows the neighbouring tiles,
-each side dimmed until you point at it; colors can be picked from it too. Tick "Shows
-a text" to give the tile a text that players read with `F`; in edit mode these tiles
-have a "!" in their corner.
+each side dimmed until you point at it; colors can be picked from it too. In Simple,
+what you paint on an animated tile goes into all its frames.
 
-**Top layer:** every tile can have a second layer that is drawn above players, such as
-a roof or a treetop. Choose the layer to paint on the right, below the colors. Erase with less than full strength to make it partly transparent.
+**Whole tile:** "Players on this tile" and "When a player presses F" are set once for the
+tile, whatever layer you paint. With `F` a tile can show a message or be a portal; in
+edit mode these tiles have a mark in their corner.
+
+**Above:** every tile can have a second layer that is drawn over players, such as
+a roof or a treetop. Erase with less than full strength to make it partly see-through.
 It doesn't change where players can walk. A covered player still shows as an outline.
-On a tile with a hitbox, the top layer stands there like an object, such as a fence or a
-tree: players whose feet are below the bottom edge of the hitbox are drawn in front of
-it, the others behind it. The editor shows that line dashed on the top layer.
-With "Hide when player underneath", the layer disappears for a player standing under
-it, together with all the ones connected to it that have this set too. The same ones
-are out of the way while you paint the bottom layer or the hitbox of one of these tiles.
+On a tile with a solid area, it stands there like an object, such as a fence or a
+tree: players whose feet are below the bottom edge of the solid area are drawn in front
+of it, the others behind it. The editor shows that line dashed.
+With "Fade out when a player walks under it", the layer disappears for a player standing
+under it, together with all the ones connected to it that have this set too. The same
+ones are out of the way while you paint the ground or the solid area of one of these
+tiles.
 
-**Hitbox:** the layer between the other two says where players bump into the tile. With
-the pencil you paint what blocks them, for example only the trunk of a tree, and the
-eraser frees it again. The rest can be walked on if the player's feet fit, 12 × 8
-pixels. "Players can walk here" frees or blocks the whole tile at once. The hitbox is
-saved with the bottom layer.
+**Solid area:** says where players bump into the tile. "Make solid" paints what blocks
+them, for example only the trunk of a tree, and "Make free" frees it again. The rest can
+be walked on if the player's feet fit, 12 × 8 pixels. "Walk over it" and "Bump into it"
+free or block the whole tile at once. The solid area belongs to the ground.
 
-**Animation:** with "Animate", the top or the bottom layer plays frames one after the
-other, up to 12. They show under the canvas: click one to paint it, and the plus adds a
-copy of the last one at the end. "Speed" sets the frames per second, and the onion skin
-shows the frame before faintly while you paint. Everyone sees the same frame at the same
-time, so tiles with the same speed stay in step, for example water over several tiles.
-The hitbox stays the same in all frames. Animations play in the world, also in edit
-mode, and in the library.
+**Animation:** the frames of a layer show under the canvas. The plus adds a copy of the
+last one, up to 12, and with the second one the layer plays them one after the other.
+Click a frame to paint it. "Speed" sets the frames per second, and the previous frame
+can show faintly while you paint. "Stop animating" keeps the first frame. Everyone sees
+the same frame at the same time, so tiles with the same speed stay in step, for example
+water over several tiles. The solid area stays the same in all frames. Animations play in
+the world, also in edit mode, and in the saved tiles.
 
-**Library:** each layer has its own. Click a library tile to paint it into the cell
-you're editing; the ones you used last come first. The other layer stays as it is. On
-the bottom layer, the hitbox and whether players can walk there are saved too. If that
-replaced something you painted, Undo brings it back. The library tile a layer was
-painted with has a gold border; once you change the layer, **Update** saves the changes
-into it. That, like saving under a name that exists, asks first and changes the library
-tile for everyone; tiles already painted with it stay the same.
+**Saved tiles:** "Save this tile" keeps a tile for everyone who builds in the world.
+There are three kinds: a **whole tile** has both layers, the solid area and the
+animations, a **ground** tile has the ground with its solid area, and an **above** tile
+only what is above. None of them has what `F` does, which stays with the place. Click one
+to put it into the cell you're editing; the ones you used last come first. In Advanced it
+replaces only what it has. In Simple it always replaces the whole tile, above tiles
+aren't shown, and saving always keeps the whole tile. If that replaced something you
+painted, Undo brings it back. The saved tile a tile comes from has a gold border; once you
+change the tile, **Update** in Advanced saves the changes into it. That, like saving under
+a name that exists, asks first and changes it for everyone; tiles already painted with it
+stay the same.
 
-**Items:** "Manage world items" in edit mode opens the item library. There you draw items,
+**Items:** "Manage world items" in edit mode opens the items of the world. There you draw them,
 as large as a tile and see-through where you don't paint, and choose whether players
 consume them or take them with them. "Place" puts one into the cell you click next. A
-cell holds one item at most, also where nobody can walk, and items lie under the top
-layer. Placed items only refer to the one in the library, so changing it there changes
+cell holds one item at most, also where nobody can walk, and items lie under the layer
+above. Placed items only refer to that one, so changing it there changes
 all of them. To take an item away, open its cell and click "Remove item".
 
 **Inventory:** in play mode, `F` uses an item where you would otherwise use the tile:
@@ -275,6 +293,7 @@ src/
   game/GameView.ts   canvas loop: input, camera, rendering
   game/Walking.ts    moves the local player
   game/sprites.ts    draws the characters and their outlines from the sheets in assets/
+  game/savedTiles.ts what using a saved tile changes in a cell
   game/hitbox.ts     turns hitboxes into pixels to paint, and back
   game/roofs.ts      which top layers are hidden above the player
   game/pixelText.ts  pixel font for text inside the world

@@ -1,0 +1,56 @@
+.fold {
+  border: 2px solid var(--line);
+  background: var(--panel);
+  min-width: 0;
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 7px 10px;
+  width: 100%;
+  text-align: left;
+}
+
+.summary:hover {
+  background: var(--panel-raised);
+}
+
+.summary span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.summary small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary svg {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 10px 10px;
+}
+
+.content button {
+  white-space: normal;
+}
+
+.content[hidden] {
+  display: none;
+}

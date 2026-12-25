@@ -15,7 +15,11 @@ export function useCellSize(tileSize: number) {
 }
 
 function cellSizeFor(tileSize: number) {
-  const room = Math.min(window.innerHeight - 416, window.innerWidth - 480, 448);
+  const { innerWidth, innerHeight } = window;
+  // The options are next to the canvas, or under it in narrow windows.
+  const width =
+    innerWidth < 650 ? innerWidth - 100 : Math.max(300, innerWidth - 560);
+  const room = Math.min(innerHeight - 416, width, 448);
   // Two more than the tile, for the border of neighboring pixels.
   return Math.max(4, Math.min(24, Math.floor(room / (tileSize + 2))));
 }

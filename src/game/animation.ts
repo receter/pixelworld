@@ -49,3 +49,22 @@ export function canvasAt(
   const { canvases, animation } = layer;
   return canvases[frameAt(canvases.length, animation?.fps ?? 1, now)];
 }
+
+/**
+ * The layer with its first frame painted over with `next`, and the pixels that
+ * changes in all other frames too, for painting without choosing a frame.
+ */
+export function paintEveryFrame(
+  layer: { pixels: Pixels; animation: AnimationContent | null },
+  next: Pixels,
+): { pixels: Pixels; animation: AnimationContent | null } {
+  const { pixels, animation } = layer;
+  if (!animation) return { pixels: next, animation };
+  const frames = animation.frames.map((frame) => frame.slice());
+  for (let i = 0; i < next.length; i += 4) {
+    const same = [0, 1, 2, 3].every((c) => pixels[i + c] === next[i + c]);
+    if (same) continue;
+    for (const frame of frames) frame.set(next.subarray(i, i + 4), i);
+  }
+  return { pixels: next, animation: { ...animation, frames } };
+}
