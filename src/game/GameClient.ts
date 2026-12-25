@@ -40,6 +40,7 @@ import {
   framesOf,
 } from "./animation.ts";
 import { debugStats } from "./debugStats.ts";
+import { readEditorMode } from "./editorMode.ts";
 import { footLine, hitboxToPixels } from "./hitbox.ts";
 import type { Pixels } from "./paint.ts";
 import { decodePixels, encodePixels, pixelsToCanvas } from "./pixels.ts";
@@ -188,10 +189,10 @@ export interface UiState {
   mode: Mode;
   selected: Cell | null;
   hovered: Cell | null;
-  /** The one being painted. Kept while going from cell to cell, so a roof can
-   * be painted in one go. */
+  /** The one being painted, see layerFor. */
   layer: EditLayer;
-  /** Whether a new top layer gets hideWhenUnder. Kept for the same reason. */
+  /** Whether a new top layer gets hideWhenUnder. Kept from cell to cell, so a
+   * roof can be painted in one go. */
   newTopHides: boolean;
   /** The cell the player stands on. */
   position: Cell;
@@ -280,6 +281,8 @@ export class GameClient {
   /** What the server knows about our position, or will soon. */
   private synced: Pick<PlayerState, "x" | "y" | "dir"> | null = null;
   tileSize = 32;
+  /** The player chose the layer to paint, see layerFor. */
+  private layerChosen = false;
   /** Pixels at the right edge covered by the tile editor (CSS px). */
   rightInset = 0;
 
@@ -1289,13 +1292,32 @@ export class GameClient {
     // Only sorted when an editor opens, so tiles don't move while choosing one.
     this.setUi({
       selected: cell,
+      layer: this.layerFor(cell),
       library: this.sortedLibrary(),
       itemView: null,
       menu: null,
     });
   }
 
-  setLayer(layer: EditLayer) {
+  /**
+   * The layer to paint in a cell that is being selected: the top layer where
+   * there is one, unless the player chose another. That stays from cell to
+   * cell until the editor closes or, for the bottom layer, gets to a cell
+   * without a top layer. The simple editor has only the bottom layer there; in
+   * the advanced one the others stay, so a roof can be painted in one go.
+   */
+  private layerFor(cell: Cell): EditLayer {
+    const { selected, layer } = this.ui;
+    const top = this.getTile(cell.x, cell.y)?.top;
+    const onlyBottom = layer === "bottom" || readEditorMode() === "simple";
+    if (!selected || (!top && onlyBottom)) this.layerChosen = false;
+    if (this.layerChosen) return layer;
+    return top ? "top" : "bottom";
+  }
+
+  /** `chosen` is false when it only follows what is being painted. */
+  setLayer(layer: EditLayer, chosen = true) {
+    this.layerChosen = chosen;
     this.setUi({ layer });
   }
 

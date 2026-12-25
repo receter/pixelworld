@@ -22,6 +22,7 @@ import {
   framesOf,
   paintEveryFrame,
 } from "../game/animation.ts";
+import type { EditorMode } from "../game/editorMode.ts";
 import type {
   Cell,
   EditLayer,
@@ -53,7 +54,7 @@ import {
 import { AnimationOptions, FrameStrip } from "./AnimationOptions.tsx";
 import { BrushSizes } from "./BrushBar.tsx";
 import { ColorPicker } from "./ColorPicker.tsx";
-import { type EditorMode, useEditorMode, useEditorTips } from "./editorMode.ts";
+import { useEditorMode, useEditorTips } from "./editorMode.ts";
 import { Fold } from "./Fold.tsx";
 import { InteractionOptions } from "./InteractionOptions.tsx";
 import { LayerSwitch, LayerTabs } from "./LayerTabs.tsx";
@@ -371,7 +372,7 @@ function CellEditor({
     if (undoStep) history.addStep();
     // The layer chosen for other cells may only now be there in this one:
     // stay on the one being painted.
-    if (layer !== view) client.setLayer(view);
+    if (layer !== view) client.setLayer(view, false);
     client.editTile(cell, content);
   };
 

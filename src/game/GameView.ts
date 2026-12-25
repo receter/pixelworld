@@ -970,24 +970,19 @@ export class GameView {
 
   /**
    * The cells whose top layer isn't drawn: what hiddenRoof returns for the
-   * player and, while painting a bottom layer or hitbox, for that cell. Its own
-   * top layer is always in the way.
+   * player, except for the selected cell, which always shows all its layers.
    */
   private hiddenTops(): Set<string> {
     const { me, tiles, tileSize } = this.client;
     const { layer, selected, tilesVersion } = this.client.getSnapshot();
-    const cells: Cell[] = [];
     // While painting a roof it has to be visible, even from inside the house.
-    if (me && !(selected && layer === "top")) cells.push(cellAt(me, tileSize));
-    const painted = layer !== "top" ? selected : null;
-    if (painted) cells.push(painted);
-
-    const key = [tilesVersion, ...cells.map((c) => tileKey(c.x, c.y))].join(
-      " ",
-    );
+    const under =
+      me && !(selected && layer === "top") ? cellAt(me, tileSize) : null;
+    const keyOf = (cell: Cell | null) => cell && tileKey(cell.x, cell.y);
+    const key = `${tilesVersion} ${keyOf(under)} ${keyOf(selected)}`;
     if (this.roof.for !== key) {
-      const hidden = new Set(cells.flatMap((c) => [...hiddenRoof(tiles, c)]));
-      if (painted) hidden.add(tileKey(painted.x, painted.y));
+      const hidden = under ? hiddenRoof(tiles, under) : new Set<string>();
+      if (selected) hidden.delete(tileKey(selected.x, selected.y));
       this.roof = { hidden, for: key };
     }
     return this.roof.hidden;

@@ -1,19 +1,19 @@
 import { useState } from "react";
 
-/** Simple is for painting tiles without knowing about layers. */
-export type EditorMode = "simple" | "advanced";
+import {
+  type EditorMode,
+  readEditorMode,
+  saveEditorMode,
+} from "../game/editorMode.ts";
 
-const MODE_KEY = "pixelworld.editorMode";
 const TIPS_KEY = "pixelworld.editorTips";
 
 /** The mode of the tile editor, which stays until the player changes it. */
 export function useEditorMode() {
-  const [mode, setMode] = useState<EditorMode>(() =>
-    localStorage.getItem(MODE_KEY) === "advanced" ? "advanced" : "simple",
-  );
+  const [mode, setMode] = useState(readEditorMode);
   const change = (next: EditorMode) => {
     setMode(next);
-    localStorage.setItem(MODE_KEY, next);
+    saveEditorMode(next);
   };
   return [mode, change] as const;
 }

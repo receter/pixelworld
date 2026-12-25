@@ -201,6 +201,10 @@ everyone. It has two modes, and remembers in the browser which one you use:
 
 Switching never changes the tile.
 
+A tile with something above opens on Above. If you choose Ground, that stays from tile to
+tile until you close the editor or go to a tile with nothing above. Above and Solid area,
+chosen in Advanced, stay on those tiles too, so you can paint a whole roof in one go.
+
 **Painting:** Draw (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
 pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. Dragging
 with fill fills every area it crosses. Darken (`K`)
