@@ -152,8 +152,8 @@ the same for everyone else.
 
 ## Controls
 
-**Play mode:** arrow keys or WASD walk, two of them at once diagonally. Tap a
-direction to turn in place, hold Shift to run. `F` interacts: a small `F` key shows where that is possible.
+**Play mode:** arrow keys or WASD walk, two of them at once diagonally; walking
+into something turns to face it. Hold Shift to run. `F` interacts: a small `F` key shows where that is possible.
 Tiles you can't walk on are used by facing them, walkable ones by standing on
 them, and the one you face comes first. The text it shows is visible to everyone
 for a few seconds, or until the player who triggered it presses `Esc`. Mouse

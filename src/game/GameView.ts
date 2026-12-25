@@ -8,6 +8,7 @@ import {
 import { canvasAt } from "./animation.ts";
 import { debugStats } from "./debugStats.ts";
 import { isTyping } from "./dom.ts";
+import { Dust } from "./dust.ts";
 import {
   type Cell,
   type GameClient,
@@ -40,6 +41,19 @@ const WALK_CYCLE: Frame[] = ["stepA", "between", "stepB", "between"];
 const STRIDE = 16;
 /** Without moving for this long, a player stands still. */
 const STAND_MS = 100;
+/** Walking into something: the legs keep going, slower and without the bob. */
+const PUSH_CYCLE: Frame[] = ["stepA", "stand", "stepB", "stand"];
+const PUSH_FRAME_MS = 170;
+/** Short bumps, like sliding around a corner, don't show it. */
+const PUSH_DELAY_MS = 80;
+/** Standing at least this long makes the next step kick up dust. */
+const DUST_REST_MS = 250;
+/** Turning back kicks up dust after at least this many pixels the other way. */
+const DUST_TURN_PX = 8;
+/** Moves longer than this in one frame are jumps, not steps. */
+const DUST_MAX_JUMP = 40;
+/** How long a press of the interact key waits for something to interact with. */
+const INTERACT_BUFFER_MS = 130;
 const PAN_SPEED = 700; // CSS px per second, edit mode arrow keys
 const DRAG_THRESHOLD = 4;
 /** Two clicks within this time (ms) and distance are a double click. */
@@ -138,6 +152,7 @@ export class GameView {
   /** A canvas for the effects of travelling. */
   private readonly effect = document.createElement("canvas");
   private lastSelected: Cell | null = null;
+  private readonly dust = new Dust();
 
   // Input
   private readonly walking: Walking;
@@ -146,6 +161,9 @@ export class GameView {
   private shift = false;
   /** The last direction pressed, kept until the game loop has acted on it, so taps shorter than a frame still count. */
   private tap: Side | null = null;
+  /** When the interact key was pressed, until it acts or is too old. */
+  private interactAt: number | null = null;
+  private wasRunning = false;
   /** For double clicks; the cell is the first click's, the camera may glide. */
   private lastClick: { cell: Cell; time: number; x: number; y: number } | null =
     null;
@@ -329,7 +347,11 @@ export class GameView {
     if (e.repeat) return;
     switch (e.code) {
       case `Key${INTERACT_KEY}`:
-        if (this.client.getSnapshot().mode === "play") this.client.interact();
+        // Acts in the game loop, after this frame's turn: a press a moment
+        // before there is something to interact with still counts.
+        if (this.client.getSnapshot().mode === "play") {
+          this.interactAt = performance.now();
+        }
         break;
       case "KeyI":
         if (this.client.getSnapshot().mode === "play") {
@@ -505,20 +527,30 @@ export class GameView {
     }
     this.lastSelected = ui.selected;
 
-    if (!me) return;
+    if (!me) {
+      this.interactAt = null;
+      return;
+    }
+    const startsRunning = this.shift && !this.wasRunning;
+    this.wasRunning = this.shift;
     this.countSteps(now);
     if (this.travel) {
       // Arriving: the camera is where the player is, nobody walks yet.
       this.walking.stop(now);
       this.tap = null;
       this.glide = null;
+      this.dust.clear();
       this.snapCameraToPlayer();
+      // A press in the black never carries into the new world.
+      if (this.worldShows(now)) this.tryInteract(now);
+      else this.interactAt = null;
       return;
     }
 
     if (ui.mode === "edit") {
       this.walking.stop(now);
       this.tap = null; // arrow keys pan the camera here, they shouldn't walk later
+      this.interactAt = null;
       const dir = this.heldDir();
       if (dir) {
         this.glide = null;
@@ -534,6 +566,11 @@ export class GameView {
     const dir = this.heldDir() ?? this.tap ?? undefined;
     this.tap = null;
     this.walking.update(me, dir, this.shift, now, dt);
+    this.tryInteract(now);
+    if (startsRunning && me.walked > 0 && now - me.movedAt < STAND_MS) {
+      const { dx, dy } = DIR_DELTA[me.dir];
+      this.dust.kick(me.x, me.y, dx, dy, false, now);
+    }
 
     // Play mode: the camera follows the player, gliding back after edit mode.
     const [px, py] = this.playerCenter();
@@ -543,6 +580,13 @@ export class GameView {
       this.camX = px;
       this.camY = py;
     }
+  }
+
+  /** Interacts if the key was pressed a moment ago and there is something now. */
+  private tryInteract(now: number) {
+    if (this.interactAt === null) return;
+    if (now - this.interactAt > INTERACT_BUFFER_MS) this.interactAt = null;
+    else if (this.client.interact()) this.interactAt = null;
   }
 
   private startGlide(
@@ -573,19 +617,55 @@ export class GameView {
     return me ? [...others.values(), me] : [...others.values()];
   }
 
-  /** Measures how far everyone went, which decides how their legs are drawn. */
+  /**
+   * Measures how far everyone went, which decides how their legs are drawn,
+   * and kicks up dust where they start or turn back. Only from positions, so
+   * everyone sees the same for other players too.
+   */
   private countSteps(now: number) {
     for (const walker of this.allWalkers()) {
       const [x, y] = walkerPosition(walker, now);
-      const distance = Math.hypot(x - walker.lastX, y - walker.lastY);
+      const dx = x - walker.lastX;
+      const dy = y - walker.lastY;
+      const distance = Math.hypot(dx, dy);
       if (distance > 0) {
+        if (distance <= DUST_MAX_JUMP) this.kickDust(walker, x, y, dx, dy, now);
         walker.walked += distance;
         walker.movedAt = now;
-      } else if (now - walker.movedAt > STAND_MS) {
-        walker.walked = 0;
+      } else {
+        const still = now - walker.movedAt;
+        if (still > STAND_MS) walker.walked = 0;
+        if (still > DUST_REST_MS) walker.streakX = walker.streakY = 0;
       }
       walker.lastX = x;
       walker.lastY = y;
+    }
+  }
+
+  private kickDust(
+    walker: Walker,
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+    now: number,
+  ) {
+    const sx = Math.sign(dx);
+    const sy = Math.sign(dy);
+    const rested = now - walker.movedAt > DUST_REST_MS;
+    let turned = false;
+    if (sx && Math.sign(walker.streakX) === -sx) {
+      turned ||= Math.abs(walker.streakX) >= DUST_TURN_PX;
+      walker.streakX = 0;
+    }
+    if (sy && Math.sign(walker.streakY) === -sy) {
+      turned ||= Math.abs(walker.streakY) >= DUST_TURN_PX;
+      walker.streakY = 0;
+    }
+    walker.streakX += dx;
+    walker.streakY += dy;
+    if (rested || turned) {
+      this.dust.kick(Math.round(x), Math.round(y), sx, sy, !rested, now);
     }
   }
 
@@ -651,6 +731,7 @@ export class GameView {
       const inView = x >= x0 && x <= x1 && y >= y0 && y <= y1;
       if (item && inView) scene.drawImage(item, ox + x * ts, oy + y * ts);
     }
+    this.dust.draw(scene, ox, oy, now);
 
     const walkers = this.placeWalkers(now, ox, oy);
     const hidden = this.hiddenTops();
@@ -802,10 +883,7 @@ export class GameView {
       center = travel.center;
     } else {
       // Black for a moment, and for as long as the new world takes.
-      const comesIn = Math.max(
-        travel.start + duration + black,
-        travel.arrived ?? Infinity,
-      );
+      const comesIn = this.comesIn();
       amount = now < comesIn ? 1 : 1 - (now - comesIn) / duration;
       center = now < comesIn ? travel.center : this.playerInScene(ox, oy);
     }
@@ -819,6 +897,24 @@ export class GameView {
     if (waiting && t > duration + black + LOADING_DELAY_MS) {
       drawLabel(scene, this.loadingText, width / 2, height / 2 + 4);
     }
+  }
+
+  /** When the new world starts to show: after a moment of black, once it is there. */
+  private comesIn(): number {
+    const travel = this.travel!;
+    const { duration, black } = TRAVEL[travel.arrival];
+    return Math.max(
+      travel.start + duration + black,
+      travel.arrived ?? Infinity,
+    );
+  }
+
+  /** Whether the world the player is in can be seen, at least partly. */
+  private worldShows(now: number): boolean {
+    const travel = this.travel;
+    if (!travel) return true;
+    if (travel.back || travel.arrived === null) return false;
+    return now >= this.comesIn();
   }
 
   /** Larger and larger blocks of the scene, darker and darker. */
@@ -980,7 +1076,7 @@ export class GameView {
     );
   }
 
-  /** Shows the interact key where it can be used: on the faced tile, or over the player. */
+  /** Shows the interact key on the cell it would use, above everything in the world. */
   private drawInteractionIndicator(
     now: number,
     ox: number,
@@ -995,26 +1091,30 @@ export class GameView {
       if (x === target.x && y === target.y) return;
     }
 
-    const cell = cellAt(me, ts);
-    const standing = target.x === cell.x && target.y === cell.y;
-    const centerX = standing ? me.x : target.x * ts + Math.round(ts / 2);
-    const top = standing
-      ? me.y - FEET.y + headTop(me.character) - KEY_HEIGHT - 2
-      : target.y * ts + Math.round((ts - KEY_HEIGHT) / 2);
-    const left = centerX - Math.round(KEY_WIDTH / 2);
+    // Always in the middle of the cell it triggers, so it is clear which one.
+    const left = target.x * ts + Math.round((ts - KEY_WIDTH) / 2);
+    const top = target.y * ts + Math.round((ts - KEY_HEIGHT) / 2);
     const bob = Math.floor(now / 400) % 2;
     drawKey(this.scene, INTERACT_KEY, ox + left, oy + top - bob);
   }
 
   /** All characters in drawing order: the ones further down cover the others. */
   private placeWalkers(now: number, ox: number, oy: number): PlacedWalker[] {
+    const pushing = this.walking.pushingFor(now) - PUSH_DELAY_MS;
+    const push =
+      pushing >= 0
+        ? PUSH_CYCLE[Math.floor(pushing / PUSH_FRAME_MS) % PUSH_CYCLE.length]
+        : null;
     return this.allWalkers()
       .map((walker) => {
         const [x, y] = walkerPosition(walker, now);
         const step = Math.floor(walker.walked / STRIDE) % WALK_CYCLE.length;
+        const walking =
+          walker.walked > 0 ? WALK_CYCLE[step] : ("stand" as const);
         return {
           walker,
-          frame: walker.walked > 0 ? WALK_CYCLE[step] : ("stand" as const),
+          // Only the own player is known to walk into something.
+          frame: walker === this.client.me ? (push ?? walking) : walking,
           sx: ox + Math.round(x) - FEET.x,
           sy: oy + Math.round(y) - FEET.y,
         };

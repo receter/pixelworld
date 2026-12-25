@@ -12,9 +12,17 @@ export interface Position {
  */
 export const HITBOX = { width: 12, height: 8 } as const;
 
-/** World pixels per second. */
-export const WALK_SPEED = 160;
-export const RUN_SPEED = 280;
+/**
+ * World pixels per second: whole pixels per frame at 60 and 120 Hz, so the
+ * world scrolls evenly behind a player the camera follows.
+ */
+export const WALK_SPEED = 120;
+export const RUN_SPEED = 240;
+/**
+ * The speed on each axis when walking diagonally, as a part of the speed. A
+ * little more than 1/√2 keeps the steps regular (1, 2, 1, 2 px at 60 Hz).
+ */
+export const DIAGONAL = 0.75;
 
 /** The server refuses moves longer than this in one direction. */
 export const MAX_MOVE = 64;
@@ -60,7 +68,7 @@ export function cellCenter(cell: Position, tileSize: number): Position {
 }
 
 /** The world pixels under a player's hitbox; the last ones are included. */
-function area({ x, y }: Position) {
+export function hitboxArea({ x, y }: Position) {
   const left = x - HITBOX.width / 2;
   const top = y - HITBOX.height / 2;
   return {
@@ -79,7 +87,7 @@ function touches(
   solid: boolean | Hitbox,
 ): boolean {
   if (solid === false) return false;
-  const { left, top, right, bottom } = area(position);
+  const { left, top, right, bottom } = hitboxArea(position);
   // In pixels of the tile.
   const x0 = Math.max(0, left - cell.x * tileSize);
   const y0 = Math.max(0, top - cell.y * tileSize);
@@ -105,7 +113,7 @@ export function canStep(
   tileSize: number,
   solidAt: SolidAt,
 ): boolean {
-  const { left, top, right, bottom } = area(to);
+  const { left, top, right, bottom } = hitboxArea(to);
   const lastX = Math.floor(right / tileSize);
   const lastY = Math.floor(bottom / tileSize);
   for (let y = Math.floor(top / tileSize); y <= lastY; y++) {
@@ -128,7 +136,7 @@ export function fitsAt(
   tileSize: number,
   solidAt: SolidAt,
 ): boolean {
-  const { left, top, right, bottom } = area(position);
+  const { left, top, right, bottom } = hitboxArea(position);
   const lastX = Math.floor(right / tileSize);
   const lastY = Math.floor(bottom / tileSize);
   for (let y = Math.floor(top / tileSize); y <= lastY; y++) {
@@ -183,8 +191,8 @@ function isFreeAround(
   tileSize: number,
   solidAt: SolidAt,
 ): boolean {
-  const a = area(from);
-  const b = area(to);
+  const a = hitboxArea(from);
+  const b = hitboxArea(to);
   const lastX = Math.floor(Math.max(a.right, b.right) / tileSize);
   const lastY = Math.floor(Math.max(a.bottom, b.bottom) / tileSize);
   const firstX = Math.floor(Math.min(a.left, b.left) / tileSize);

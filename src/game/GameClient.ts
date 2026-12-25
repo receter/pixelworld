@@ -105,6 +105,9 @@ export interface Walker {
   /** Where they were in the last frame. */
   lastX: number;
   lastY: number;
+  /** How far they went on each axis without turning back, signed, for dust. */
+  streakX: number;
+  streakY: number;
 }
 
 /**
@@ -1139,9 +1142,11 @@ export class GameClient {
     );
   }
 
-  interact() {
+  /** Returns whether there was something to interact with. */
+  interact(): boolean {
+    if (this.departing) return false;
     const target = this.getInteractionTarget();
-    if (!target || this.departing) return;
+    if (!target) return false;
     this.flushEdits(); // a portal may lead to another world
     const portal =
       target.use === "tile" && target.interaction.kind === "portal"
@@ -1154,6 +1159,7 @@ export class GameClient {
     }
     this.syncPlayer(); // the server finds the target from where we are now
     this.send({ t: "interact" });
+    return true;
   }
 
   /**
@@ -1517,6 +1523,8 @@ function walkerFrom(player: PlayerState): Walker {
     movedAt: 0,
     lastX: player.x,
     lastY: player.y,
+    streakX: 0,
+    streakY: 0,
   };
 }
 

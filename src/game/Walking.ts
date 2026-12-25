@@ -1,5 +1,7 @@
 import {
   canStep,
+  DIAGONAL,
+  HITBOX,
   type Position,
   RUN_SPEED,
   type SolidAt,
@@ -8,14 +10,29 @@ import {
 import { type Dir, DIR_DELTA } from "../../shared/protocol.ts";
 import type { GameClient, Walker } from "./GameClient.ts";
 
-/** Tapping a new direction turns in place; holding it this long starts walking. */
-const TURN_MS = 90;
-/** Changing keys while walking isn't a new start, even with a short gap. */
-const STOP_GRACE_MS = 100;
 /** Two keys are never released at the same time, so looking diagonally stays this long. */
 const KEEP_DIAGONAL_MS = 80;
 /** While walking, the server hears about the position this often. */
 const SYNC_MS = 50;
+/**
+ * Where the parts of a pixel start when walking starts or turns: away from
+ * whole numbers, so frames that are a little early or late still move the same
+ * number of pixels.
+ */
+const START_REST = 0.25;
+/**
+ * How far walking straight into an edge slides sideways around it: half the
+ * hitbox, so the side the middle of the hitbox is on decides.
+ */
+const NUDGE_ACROSS_X = HITBOX.width / 2; // walking up or down
+const NUDGE_ACROSS_Y = HITBOX.height / 2; // walking left or right
+/**
+ * An opening further than one pixel to the side only counts if the way ahead
+ * stays free this far, so the notches of a drawn hitbox don't pull sideways.
+ */
+const NUDGE_DEPTH = 4;
+/** After this many free pixels ahead, the side last slid to is forgotten. */
+const FORGET_SIDE_AFTER = 8;
 
 const isDiagonal = (dir: Dir) =>
   DIR_DELTA[dir].dx !== 0 && DIR_DELTA[dir].dy !== 0;
@@ -26,28 +43,35 @@ const isPartOf = (dir: Dir, diagonal: Dir) =>
 
 /**
  * Moves the local player, pixel by pixel and each axis on its own, so they get
- * as close to walls as possible and slide along them. Walking straight at
- * something round or slanted leads around it.
+ * as close to walls as possible and slide along them. Walking straight at an
+ * edge that the middle of the hitbox is already past slides around it, as does
+ * walking at something round or slanted.
  */
 export class Walking {
   private readonly client: GameClient;
   private readonly solidAt: SolidAt;
   /** The direction of the keys, which can differ from where the player looks. */
   private dir: Dir | undefined;
-  /** When walking starts, after turning in place. */
-  private startAt = 0;
-  private movedAt = 0;
   private diagonalAt = 0;
   private syncedAt = 0;
-  /** The parts of a pixel that are left over from the last frame. */
-  private restX = 0;
-  private restY = 0;
-  /** Which way the player last went around something, -1 or 1. */
+  /** The part of a pixel that is left over from the last frame, on each axis. */
+  private rest = 0;
+  /** Which way the player last slid around something, -1 or 1. */
   private evading = 0;
+  /** Which way they went sideways since the server last heard of them. */
+  private sideSinceSync = 0;
+  private freeAhead = 0;
+  /** Since when the keys are held without getting anywhere, 0 if they do. */
+  private pushingSince = 0;
 
   constructor(client: GameClient) {
     this.client = client;
     this.solidAt = (x, y) => client.solidAt(x, y);
+  }
+
+  /** How long the player has been walking into something without moving, in ms. */
+  pushingFor(now: number): number {
+    return this.pushingSince ? now - this.pushingSince : 0;
   }
 
   update(
@@ -60,14 +84,9 @@ export class Walking {
     if (dir !== this.dir) {
       // The server only accepts moves in one direction at a time.
       this.sync(now);
-      this.restX = 0;
-      this.restY = 0;
+      this.rest = START_REST;
       this.evading = 0;
-      if (dir && !this.dir) {
-        const turning =
-          dir !== me.dir && now - this.movedAt > STOP_GRACE_MS ? TURN_MS : 0;
-        this.startAt = now + turning;
-      }
+      this.pushingSince = 0;
       this.dir = dir;
     }
     if (!dir) return;
@@ -79,41 +98,42 @@ export class Walking {
       now - this.diagonalAt < KEEP_DIAGONAL_MS;
     if (!letGo) me.dir = dir;
 
-    if (now >= this.startAt) {
-      this.walk(me, dir, (running ? RUN_SPEED : WALK_SPEED) * dt, now);
-    }
+    this.walk(me, dir, (running ? RUN_SPEED : WALK_SPEED) * dt, now);
     if (now - this.syncedAt >= SYNC_MS) this.sync(now);
   }
 
   stop(now: number) {
     this.dir = undefined;
+    this.pushingSince = 0;
     this.sync(now);
   }
 
   private sync(now: number) {
     this.client.syncPlayer();
     this.syncedAt = now;
+    this.sideSinceSync = 0;
   }
 
+  /**
+   * Both axes of a diagonal move the same number of pixels in each frame, so it
+   * is an even line and not a staircase that changes from frame to frame.
+   */
   private walk(me: Walker, dir: Dir, distance: number, now: number) {
     const { dx, dy } = DIR_DELTA[dir];
-    const perAxis = isDiagonal(dir) ? distance * Math.SQRT1_2 : distance;
-    this.restX += Math.abs(dx) * perAxis;
-    this.restY += Math.abs(dy) * perAxis;
+    this.rest += isDiagonal(dir) ? distance * DIAGONAL : distance;
+    const steps = Math.floor(this.rest);
+    if (steps === 0) return; // part of a pixel: neither moving nor stuck
+    this.rest -= steps;
     const { x, y } = me;
-    while (this.restX >= 1 || this.restY >= 1) {
-      if (this.restX >= 1) {
-        this.restX--;
-        this.step(me, dx, 0);
-      }
-      if (this.restY >= 1) {
-        this.restY--;
-        this.step(me, 0, dy);
-      }
+    for (let i = 0; i < steps; i++) {
+      if (dx) this.step(me, dx, 0);
+      if (dy) this.step(me, 0, dy);
     }
     if (me.x !== x || me.y !== y) {
-      this.movedAt = now;
+      this.pushingSince = 0;
       this.client.updateCell();
+    } else if (!this.pushingSince) {
+      this.pushingSince = now;
     }
   }
 
@@ -122,24 +142,71 @@ export class Walking {
     if (this.canStep(me, ahead)) {
       me.x = ahead.x;
       me.y = ahead.y;
-    } else if (this.dir && !isDiagonal(this.dir)) {
-      this.evade(me, dx, dy);
+      if (++this.freeAhead >= FORGET_SIDE_AFTER) this.evading = 0;
+      return;
+    }
+    this.freeAhead = 0;
+    if (this.dir && !isDiagonal(this.dir)) this.nudge(me, dx, dy);
+  }
+
+  /**
+   * Walking straight into an edge: one pixel toward the nearest way past it,
+   * the same way as last time while that still leads past. Against a flat wall
+   * nothing moves.
+   */
+  private nudge(me: Walker, dx: number, dy: number) {
+    const range = dx !== 0 ? NUDGE_ACROSS_Y : NUDGE_ACROSS_X;
+    let side = 0;
+    let shift = Infinity;
+    if (this.evading) {
+      const k = this.opening(me, dx, dy, this.evading, range);
+      if (k) [side, shift] = [this.evading, k];
+    }
+    if (!side) {
+      for (const s of [1, -1]) {
+        const k = this.opening(me, dx, dy, s, Math.min(range, shift - 1));
+        if (k) [side, shift] = [s, k];
+      }
+    }
+    if (!side) return;
+    // Going sideways the other way is a change of direction for the server.
+    if (this.sideSinceSync === -side) this.sync(performance.now());
+    this.sideSinceSync = side;
+    this.evading = side;
+    me.x += dy * side;
+    me.y += dx * side;
+    // Right next to the opening: around it in one go, which also follows slopes.
+    if (shift === 1) {
+      me.x += dx;
+      me.y += dy;
     }
   }
 
-  /** Goes one pixel to the side if the way ahead is free from there. */
-  private evade(me: Walker, dx: number, dy: number) {
-    for (const side of [this.evading || 1, -(this.evading || 1)]) {
-      const beside = { x: me.x + dy * side, y: me.y + dx * side };
-      const ahead = { x: beside.x + dx, y: beside.y + dy };
-      if (!this.canStep(me, beside) || !this.canStep(beside, ahead)) continue;
-      // Going back to the other side is a change of direction for the server.
-      if (this.evading === -side) this.client.syncPlayer();
-      this.evading = side;
-      me.x = ahead.x;
-      me.y = ahead.y;
-      return;
+  /** How many pixels to this side the way ahead is free, 0 if not within range. */
+  private opening(
+    me: Position,
+    dx: number,
+    dy: number,
+    side: number,
+    range: number,
+  ): number {
+    let from: Position = me;
+    for (let k = 1; k <= range; k++) {
+      const beside = { x: from.x + dy * side, y: from.y + dx * side };
+      if (!this.canStep(from, beside)) return 0;
+      if (this.isFreeAhead(beside, dx, dy, k === 1 ? 1 : NUDGE_DEPTH)) return k;
+      from = beside;
     }
+    return 0;
+  }
+
+  private isFreeAhead(from: Position, dx: number, dy: number, depth: number) {
+    for (let i = 0; i < depth; i++) {
+      const to = { x: from.x + dx, y: from.y + dy };
+      if (!this.canStep(from, to)) return false;
+      from = to;
+    }
+    return true;
   }
 
   private canStep(from: Position, to: Position) {
