@@ -243,6 +243,7 @@ export const en = {
   "editor.redo": "Redo",
   "editor.redoHint": "Redo (Ctrl+Shift+Z)",
   "editor.pickShort": "Right-click: pick color",
+  "editor.borderShort": "Drag in: continue this color",
   "editor.pickHint":
     "Alt+click does it too. Colors can also come from the border.",
   "editor.color": "Color",

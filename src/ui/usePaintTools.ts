@@ -224,11 +224,11 @@ export function usePaintTools(
       setColor(rgbToHex(picked));
       if (strengthTool) setTool("pencil");
     },
-    rememberColor() {
+    /** Adds what is painted with to the recent colors: the chosen color, or `used`. */
+    rememberColor(used?: Rgba) {
       if (mode === "mask" || strengthTool) return;
-      setRecent((list) =>
-        [color, ...list.filter((c) => c !== color)].slice(0, 8),
-      );
+      const hex = used ? rgbToHex(used) : color;
+      setRecent((list) => [hex, ...list.filter((c) => c !== hex)].slice(0, 8));
     },
   };
 }

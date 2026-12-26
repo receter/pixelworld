@@ -134,8 +134,12 @@ export function PaintCanvas({
     allowed?: Allowed;
     /** The way of the thin pencil, empty while it has another size. */
     trail: Trail;
-    /** Dragging the fill tool, and whether it has made its undo step. */
-    fill?: { stepped: boolean };
+    /** The color it took from the border it started on, instead of the chosen. */
+    color?: Rgba;
+    /** Dragging the fill tool. */
+    fill: boolean;
+    /** Whether it has made its undo step, with the first change. */
+    stepped: boolean;
   } | null>(null);
   /** Dragging out a selection, or moving what is selected or pasted. */
   const drag = useRef<
@@ -186,13 +190,28 @@ export function PaintCanvas({
     after !== before ||
     !!getOthers?.().some((other) => differAt(other, after, touched));
 
+  /**
+   * The color of a stroke started on this pixel of the border: it goes on in
+   * the color the neighboring tile has there. Null where none can start.
+   */
+  const borderColor = (point: Point) =>
+    tool === "pencil" && tools.mode !== "mask" ? colorAt(point) : null;
+
   /** Continues the stroke with the brush. */
-  const paintLine = (from: Point, to: Point, newStep: boolean) => {
+  const paintLine = (from: Point, to: Point) => {
     const current = stroke.current;
     if (!current) return;
-    const { touched, allowed, trail } = current;
+    const { touched, allowed, trail, color } = current;
     const before = getPixels();
-    const { change } = tools;
+    const change = color && tool === "pencil" ? () => color : tools.change;
+    // The whole stroke is one undo step, made by its first pixel. One from the
+    // border may not have reached the tile yet.
+    const paint = (pixels: Pixels, restored?: ReadonlySet<number>) => {
+      if (!touched.size && !restored?.size) return;
+      if (!current.stepped) tools.rememberColor(color);
+      onPaint(pixels, !current.stepped, touched, restored);
+      current.stepped = true;
+    };
     // A solid area is better without gaps, so a mask keeps its corners.
     if (tool === "pencil" && tools.mode !== "mask" && brushSize === 1) {
       const restored = new Set<number>();
@@ -206,16 +225,12 @@ export function PaintCanvas({
         restored,
         allowed,
       );
-      onPaint(pixels, newStep, touched, restored);
+      paint(pixels, restored);
       return;
     }
     // The size can change while painting.
     current.trail = [];
-    onPaint(
-      drawLine(before, from, to, brush(), change, touched, allowed),
-      newStep,
-      touched,
-    );
+    paint(drawLine(before, from, to, brush(), change, touched, allowed));
   };
 
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -249,14 +264,28 @@ export function PaintCanvas({
       selecting.select(regionBetween(from, from));
       return;
     }
-    if (!onTile) return;
+    if (!onTile) {
+      const color = borderColor(point);
+      if (!color) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      stroke.current = {
+        at: point,
+        touched: new Set(),
+        allowed: selecting.allowedFrom(point),
+        trail: [{ ...point, old: null }],
+        color: [color[0], color[1], color[2], 255],
+        fill: false,
+        stepped: false,
+      };
+      return;
+    }
     // These only change what is there.
     if (blank && tools.strengthTool) return;
     const allowed = selecting.allowedFrom(point);
-    tools.rememberColor();
-    const before = getPixels();
     const touched = new Set<number>();
     if (tool === "fill") {
+      tools.rememberColor();
+      const before = getPixels();
       event.currentTarget.setPointerCapture(event.pointerId);
       const pixels = floodFill(before, point, tools.paint, touched, allowed);
       const stepped = blank || changes(before, pixels, touched);
@@ -267,13 +296,21 @@ export function PaintCanvas({
         touched,
         allowed,
         trail: [],
-        fill: { stepped },
+        fill: true,
+        stepped,
       };
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    stroke.current = { at: point, touched, allowed, trail: [] };
-    paintLine(point, point, true);
+    stroke.current = {
+      at: point,
+      touched,
+      allowed,
+      trail: [],
+      fill: false,
+      stepped: false,
+    };
+    paintLine(point, point);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -304,12 +341,11 @@ export function PaintCanvas({
       const before = getPixels();
       const pixels = fillLine(before, at, point, tools.paint, touched, allowed);
       if (!changes(before, pixels, touched)) return;
-      onPaint(pixels, !fill.stepped, touched);
-      fill.stepped = true;
+      onPaint(pixels, !current.stepped, touched);
+      current.stepped = true;
       return;
     }
-    // The whole stroke is one undo step, made by its first pixel.
-    paintLine(at, point, false);
+    paintLine(at, point);
   };
 
   const endStroke = () => {
@@ -459,6 +495,7 @@ export function PaintCanvas({
   ]);
 
   const hoveredSide = hover && borderSide(hover, tileSize);
+  const fromBorder = !!hoveredSide && !floating && !!borderColor(hover);
   const movable = floating ?? (tool === "select" ? selection : null);
   const gridPx = (tileSize + 2) * cellSize;
 
@@ -472,7 +509,7 @@ export function PaintCanvas({
           data-tool={
             movable && hover && isInside(hover, movable)
               ? "move"
-              : hoveredSide && tool !== "picker"
+              : hoveredSide && tool !== "picker" && !fromBorder
                 ? "none"
                 : tool
           }
@@ -523,7 +560,9 @@ export function PaintCanvas({
         </button>
         {tools.mode !== "mask" && (
           <small title={t({ id: "editor.pickHint" })}>
-            <FormattedMessage id="editor.pickShort" />
+            <FormattedMessage
+              id={fromBorder ? "editor.borderShort" : "editor.pickShort"}
+            />
           </small>
         )}
       </div>

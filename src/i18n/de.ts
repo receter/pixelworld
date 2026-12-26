@@ -250,6 +250,7 @@ export const de: Record<MessageId, string> = {
   "editor.redo": "Wiederholen",
   "editor.redoHint": "Wiederholen (Strg+Shift+Z)",
   "editor.pickShort": "Rechtsklick: Farbe aufnehmen",
+  "editor.borderShort": "Reinziehen: Farbe weitermalen",
   "editor.pickHint": "Alt+Klick geht auch. Farben können auch vom Rand kommen.",
   "editor.color": "Farbe",
   "editor.anyColor": "Klick für jede Farbe",

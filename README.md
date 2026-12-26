@@ -224,7 +224,8 @@ with one pixel per pixel, and `Ctrl+V` pastes any picture: from the other layer,
 tile, the item editor, another window or another app. A copy from pixelworld lands where
 it came from, any other picture covers the tile. Drag it into place and scale it under
 the canvas, then press Enter or click next to it. `Esc` cancels. The one pixel border around the tile shows the neighbouring tiles,
-each side dimmed until you point at it; colors can be picked from it too. In Simple,
+each side dimmed until you point at it; colors can be picked from it too, and a line drawn
+from there into the tile continues in the color it starts on. In Simple,
 what you paint on an animated tile goes into all its frames.
 
 **Whole tile:** "Players on this tile" and "When a player presses F" are set once for the
