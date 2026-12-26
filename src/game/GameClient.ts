@@ -281,7 +281,7 @@ export class GameClient {
   /** What the server knows about our position, or will soon. */
   private synced: Pick<PlayerState, "x" | "y" | "dir"> | null = null;
   tileSize = 32;
-  /** The player chose the layer to paint, see layerFor. */
+  /** The player chose the layer to paint; only for simple, see layerFor. */
   private layerChosen = false;
   /** Pixels at the right edge covered by the tile editor (CSS px). */
   rightInset = 0;
@@ -1300,18 +1300,20 @@ export class GameClient {
   }
 
   /**
-   * The layer to paint in a cell that is being selected: the top layer where
-   * there is one, unless the player chose another. That stays from cell to
-   * cell until the editor closes or, for the bottom layer, gets to a cell
-   * without a top layer. The simple editor has only the bottom layer there; in
-   * the advanced one the others stay, so a roof can be painted in one go.
+   * The layer to paint in a cell that is being selected. The editor opens on the
+   * top layer where there is one, else on the bottom layer. In the advanced
+   * editor the layer then stays from cell to cell until it closes. The simple
+   * one goes by each cell, unless the player chose a layer, which stays until a
+   * cell without a top layer.
    */
   private layerFor(cell: Cell): EditLayer {
     const { selected, layer } = this.ui;
     const top = this.getTile(cell.x, cell.y)?.top;
-    const onlyBottom = layer === "bottom" || readEditorMode() === "simple";
-    if (!selected || (!top && onlyBottom)) this.layerChosen = false;
-    if (this.layerChosen) return layer;
+    const simple = readEditorMode() === "simple";
+    if (!selected || (!top && (simple || layer === "bottom"))) {
+      this.layerChosen = false;
+    }
+    if (selected && (!simple || this.layerChosen)) return layer;
     return top ? "top" : "bottom";
   }
 

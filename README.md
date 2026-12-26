@@ -201,9 +201,10 @@ everyone. It has two modes, and remembers in the browser which one you use:
 
 Switching never changes the tile.
 
-A tile with something above opens on Above. If you choose Ground, that stays from tile to
-tile until you close the editor or go to a tile with nothing above. Above and Solid area,
-chosen in Advanced, stay on those tiles too, so you can paint a whole roof in one go.
+The editor opens on Above if the tile has something above, else on Ground. In Advanced,
+the layer you are on then stays from tile to tile until you close the editor, so you can
+paint a whole roof in one go. Simple shows Above on every tile that has it; if you choose
+Ground, that stays until you close the editor or go to a tile with nothing above.
 
 **Painting:** Draw (`B`), fill (`G`), color picker (`I`), right-click or Alt+click to
 pick a color, `Ctrl+Z` / `Ctrl+Shift+Z` to undo and redo, `Esc` to close. Dragging
