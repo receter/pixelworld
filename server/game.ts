@@ -238,6 +238,7 @@ const BUILDING = new Set<ClientMessage["t"]>([
   "patchTile",
   "clearTile",
   "librarySave",
+  "libraryMove",
   "libraryDelete",
   "itemSave",
   "placeItem",
@@ -361,6 +362,8 @@ export class GameServer {
         return this.librarySave(client, message);
       case "libraryUse":
         return this.libraryUse(client, message.id);
+      case "libraryMove":
+        return this.libraryMove(client, message.id, message.before);
       case "libraryDelete":
         return this.libraryDelete(client, message.id);
       case "itemSave":
@@ -713,6 +716,7 @@ export class GameServer {
     client.player = player;
     client.access = access;
     client.moveBudget = MOVE_BURST;
+    const library = this.libraryOf(room);
 
     send(client, {
       t: "welcome",
@@ -725,7 +729,8 @@ export class GameServer {
       world: this.worldInfo(world, access),
       arrival,
       tiles: this.store.listTiles(world.id),
-      library: this.store.listLibrary(this.libraryOf(room), user.id),
+      library: this.store.listLibrary(library),
+      usedTiles: this.store.listUsedLibraryItems(library, user.id),
       items: this.store.listItems(world.id),
       placedItems: this.store.listPlacedItems(world.id),
       inventory: this.store.getInventory(user.id, world.id),
@@ -1387,7 +1392,7 @@ export class GameServer {
       client.user!.id,
       Number.isInteger(message.replaces) ? message.replaces : null,
     );
-    // Saving counts as using, so the tile comes first for this player.
+    // Saving counts as using, so a double click puts this tile next.
     this.store.useLibraryItem(library, item.id, client.user!.id);
     this.broadcastFamily(room, {
       t: "librarySaved",
@@ -1400,6 +1405,19 @@ export class GameServer {
     if (!Number.isInteger(id)) return;
     const library = this.libraryOf(client.room!);
     this.store.useLibraryItem(library, id as number, client.user!.id);
+  }
+
+  private libraryMove(client: Client, id: unknown, before: unknown) {
+    const room = client.room!;
+    if (!Number.isInteger(id)) return;
+    if (before !== null && !Number.isInteger(before)) return;
+    const library = this.libraryOf(room);
+    this.store.moveLibraryItem(library, id as number, before as number | null);
+    // Also if it didn't move, because the player's client shows that it did.
+    this.broadcastFamily(room, {
+      t: "libraryOrder",
+      ids: this.store.libraryOrder(library),
+    });
   }
 
   private libraryDelete(client: Client, id: unknown) {

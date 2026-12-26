@@ -374,6 +374,7 @@ export const en = {
   "editor.savedHint.bottom":
     "Replace the ground and its solid area. The above layer stays.",
   "editor.savedHint.top": "Replace only the above layer. The ground stays.",
+  "editor.savedMove": "Drag them to change the order for everyone.",
   "editor.savedEmpty":
     "Nothing saved yet. Save this tile to use it again somewhere else.",
   "editor.savedNoneOfKind": "No saved tiles of this kind yet.",
@@ -416,6 +417,13 @@ export const en = {
   "library.deleteHint": "Delete from saved tiles",
   "library.deleteConfirmHint": "Click again to delete",
   "library.deleteArmed": "Delete?",
+  "library.movable": "movable button",
+  "library.moveInstructions":
+    "Press Enter to put it here. To move it in the list, press Space, then the arrow keys. Press Space again to drop it, or Escape to cancel.",
+  "library.moveStart": "Picked up {name}, place {place}.",
+  "library.moveOver": "{name} is now at place {place}.",
+  "library.moveEnd": "{name} dropped at place {place}.",
+  "library.moveCancel": "Cancelled, {name} is back where it was.",
 
   "items.open": "Manage world items",
   "items.title": "Items",

@@ -937,6 +937,7 @@ function CellEditor({
             client.saveToLibrary(item.name, item.layer, contentOrNew(), item.id)
           }
           onSave={save}
+          onMove={(item, to) => client.moveInLibrary(item.id, to.id)}
           onDelete={(item) => client.deleteFromLibrary(item.id)}
         />
       </div>

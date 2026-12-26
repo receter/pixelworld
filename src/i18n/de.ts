@@ -382,6 +382,7 @@ export const de: Record<MessageId, string> = {
   "editor.savedHint.bottom":
     "Ersetzen den Boden und seine feste Fläche. Was darüber ist, bleibt.",
   "editor.savedHint.top": "Ersetzen nur, was darüber ist. Der Boden bleibt.",
+  "editor.savedMove": "Zieh sie, um die Reihenfolge für alle zu ändern.",
   "editor.savedEmpty":
     "Noch nichts gespeichert. Speichere dieses Feld, um es woanders wieder zu verwenden.",
   "editor.savedNoneOfKind": "Noch keine gespeicherten Felder dieser Art.",
@@ -425,6 +426,13 @@ export const de: Record<MessageId, string> = {
   "library.deleteHint": "Aus den gespeicherten Feldern löschen",
   "library.deleteConfirmHint": "Zum Löschen noch einmal klicken",
   "library.deleteArmed": "Löschen?",
+  "library.movable": "verschiebbare Schaltfläche",
+  "library.moveInstructions":
+    "Enter setzt es hier ein. Um es in der Liste zu verschieben, drücke die Leertaste und dann die Pfeiltasten. Noch einmal Leertaste legt es ab, Escape bricht ab.",
+  "library.moveStart": "{name} aufgenommen, Platz {place}.",
+  "library.moveOver": "{name} ist jetzt auf Platz {place}.",
+  "library.moveEnd": "{name} auf Platz {place} abgelegt.",
+  "library.moveCancel": "Abgebrochen, {name} ist wieder am alten Platz.",
 
   "items.open": "Items der Welt verwalten",
   "items.title": "Items",

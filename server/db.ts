@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS library (
   fps        INTEGER,
   above_pixels BLOB,
   above_frames BLOB,
-  above_fps    INTEGER
+  above_fps    INTEGER,
+  position     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS library_uses (
@@ -334,6 +335,9 @@ export class Store {
       }
     }
     this.splitLibraryTiles();
+    this.addMissingColumn("library", "position", "INTEGER NOT NULL DEFAULT 0");
+    // Ids go up, so this is the order they were created in.
+    this.db.exec("UPDATE library SET position = id WHERE position = 0");
     this.addMissingColumn("positions", "pixel_x", "INTEGER");
     this.addMissingColumn("positions", "pixel_y", "INTEGER");
     this.addMissingColumn("users", "google_id", "TEXT");
@@ -820,26 +824,58 @@ export class Store {
 
   // Tile library
 
-  /** The tiles the player used last come first, the ones never used last. */
-  listLibrary(worldId: number, userId: number): LibraryItem[] {
+  /** The newest come first, unless players moved them. */
+  listLibrary(worldId: number): LibraryItem[] {
     const rows = this.db
       .prepare(
         `SELECT ${LIBRARY_COLUMNS}
          FROM library l
          LEFT JOIN users u ON u.id = l.created_by
-         LEFT JOIN library_uses uses
-           ON uses.library_id = l.id AND uses.user_id = ?
          WHERE l.world_id = ?
-         ORDER BY uses.used_at DESC NULLS LAST, l.id`,
+         ORDER BY l.position DESC, l.id DESC`,
       )
-      .all(userId, worldId) as unknown as LibraryRow[];
+      .all(worldId) as unknown as LibraryRow[];
     return rows.map(libraryItemFromRow);
+  }
+
+  /** The ids in the order of listLibrary. */
+  libraryOrder(worldId: number): number[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM library WHERE world_id = ?
+         ORDER BY position DESC, id DESC`,
+      )
+      .all(worldId) as { id: number }[];
+    return rows.map(({ id }) => id);
+  }
+
+  /**
+   * Moves a tile in front of the one with the id `before`, or to the end when
+   * that is null. Does nothing if one of them isn't in this library.
+   */
+  moveLibraryItem(worldId: number, id: number, before: number | null) {
+    const order = this.libraryOrder(worldId);
+    const rest = order.filter((other) => other !== id);
+    const index = before === null ? rest.length : rest.indexOf(before);
+    if (rest.length === order.length || index < 0) return;
+    rest.splice(index, 0, id);
+    const update = this.db.prepare(
+      "UPDATE library SET position = ? WHERE id = ?",
+    );
+    this.db.exec("BEGIN");
+    try {
+      rest.forEach((other, i) => update.run(rest.length - i, other));
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /**
    * Overwrites the tile with the id `replaces` if it has this name. That can
-   * change its kind.
-   * Otherwise adds a new one.
+   * change its kind, but not its place.
+   * Otherwise adds a new one, in front of the others.
    */
   saveLibraryItem(
     worldId: number,
@@ -880,10 +916,12 @@ export class Store {
           `INSERT INTO library
              (pixels, frames, fps, walkable, hitbox, top_hide, above_pixels,
               above_frames, above_fps, created_by, created_at, world_id, name,
-              layer)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              layer, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+             (SELECT COALESCE(MAX(position), 0) + 1 FROM library
+              WHERE world_id = ?))`,
         )
-        .run(...values, worldId, name, layer).lastInsertRowid;
+        .run(...values, worldId, name, layer, worldId).lastInsertRowid;
     }
     const row = this.db
       .prepare(
@@ -893,6 +931,19 @@ export class Store {
       )
       .get(id) as unknown as LibraryRow;
     return libraryItemFromRow(row);
+  }
+
+  /** The library tiles the player has used, the last one last. */
+  listUsedLibraryItems(worldId: number, userId: number): number[] {
+    const rows = this.db
+      .prepare(
+        `SELECT l.id FROM library_uses uses
+         JOIN library l ON l.id = uses.library_id
+         WHERE l.world_id = ? AND uses.user_id = ?
+         ORDER BY uses.used_at, l.id`,
+      )
+      .all(worldId, userId) as { id: number }[];
+    return rows.map(({ id }) => id);
   }
 
   /** Remembers when the player last used a tile. Ignores unknown tiles. */

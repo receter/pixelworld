@@ -300,7 +300,7 @@ export class GameClient {
   private toastTimer: number | undefined;
   /** Cells with edits of ours that the server hasn't answered yet. */
   private edits = new Map<string, CellEdits>();
-  /** Library tiles used since the library was last sorted, oldest first. */
+  /** The ids of the library tiles the player has used, the last one last. */
   private usedTiles: number[] = [];
   private listeners = new Set<() => void>();
   private ui: UiState;
@@ -741,17 +741,22 @@ export class GameClient {
       case "librarySaved": {
         const { item, by } = message;
         const { library } = this.ui;
-        const mine = by === this.me?.id;
-        if (mine) this.rememberUse(item.id);
+        if (by === this.me?.id) this.rememberUse(item.id);
         if (library.some(({ id }) => id === item.id)) {
           this.setUi({
             library: library.map((old) => (old.id === item.id ? item : old)),
           });
         } else {
-          this.setUi({
-            library: mine ? [item, ...library] : [...library, item],
-          });
+          this.setUi({ library: [item, ...library] });
         }
+        return;
+      }
+      case "libraryOrder": {
+        const places = new Map(message.ids.map((id, i) => [id, i]));
+        const place = ({ id }: LibraryItem) => places.get(id) ?? places.size;
+        this.setUi({
+          library: this.ui.library.toSorted((a, b) => place(a) - place(b)),
+        });
         return;
       }
       case "libraryDeleted":
@@ -840,7 +845,7 @@ export class GameClient {
     if (this.characterUnsent) this.me.character = this.ui.character;
     const { x, y, dir } = message.you;
     this.synced = { x, y, dir };
-    this.usedTiles = []; // the server's order already includes them
+    this.usedTiles = message.usedTiles;
     this.setUi({
       status: "online",
       authError: null,
@@ -1273,7 +1278,7 @@ export class GameClient {
     }
   }
 
-  /** Uses not sorted in yet first, then the order the library is in. */
+  /** The first one of the library if the player hasn't used any yet. */
   private lastUsedTile(): LibraryItem | undefined {
     // Only a top layer doesn't make a tile.
     const tiles = this.ui.library.filter(({ layer }) => layer !== "top");
@@ -1289,11 +1294,9 @@ export class GameClient {
     if (current?.x === cell.x && current?.y === cell.y) return;
     // For the portal targets the editor suggests.
     if (!this.ui.worldMenu) this.send({ t: "worldMenu" });
-    // Only sorted when an editor opens, so tiles don't move while choosing one.
     this.setUi({
       selected: cell,
       layer: this.layerFor(cell),
-      library: this.sortedLibrary(),
       itemView: null,
       menu: null,
     });
@@ -1429,15 +1432,21 @@ export class GameClient {
     this.usedTiles = [...this.usedTiles.filter((used) => used !== id), id];
   }
 
-  /** The library with the tiles used since the last time moved to the front. */
-  private sortedLibrary(): LibraryItem[] {
+  /**
+   * Moves a library tile to where another one is, which makes room towards
+   * where the tile came from. Shows right away; the server answers with the
+   * order.
+   */
+  moveInLibrary(id: number, to: number) {
     const { library } = this.ui;
-    const used = this.usedTiles
-      .map((id) => library.find((item) => item.id === id))
-      .filter((item) => item !== undefined)
-      .reverse();
-    this.usedTiles = [];
-    return [...used, ...library.filter((item) => !used.includes(item))];
+    const item = library.find((candidate) => candidate.id === id);
+    const index = library.findIndex((candidate) => candidate.id === to);
+    if (!item || index < 0 || id === to) return;
+    const moved = library.filter((candidate) => candidate !== item);
+    moved.splice(index, 0, item);
+    this.setUi({ library: moved });
+    const before = moved[index + 1]?.id ?? null;
+    this.send({ t: "libraryMove", id, before });
   }
 
   deleteFromLibrary(id: number) {

@@ -266,8 +266,13 @@ export type ClientMessage =
       name: string;
       replaces: number | null;
     } & LibraryContent)
-  /** Puts a library tile first in this player's own order. */
+  /** The player put a library tile into a cell, see `usedTiles` in welcome. */
   | { t: "libraryUse"; id: number }
+  /**
+   * Moves a library tile in front of the one with the id `before`, or to the
+   * end when that is null. The order is the same for everyone.
+   */
+  | { t: "libraryMove"; id: number; before: number | null }
   | { t: "libraryDelete"; id: number }
   /** Changes the item with this id, or creates one when it is null. */
   | ({ t: "itemSave"; id: number | null } & Omit<Item, "id">)
@@ -330,8 +335,10 @@ export type ServerMessage =
       /** Set when they came from another world, for the effect to show. */
       arrival: Arrival | null;
       tiles: TileData[];
-      /** The tiles this player used last come first. */
+      /** The newest come first, unless players moved them. */
       library: LibraryItem[];
+      /** The ids of the library tiles this player has used, the last one last. */
+      usedTiles: number[];
       items: Item[];
       placedItems: PlacedItem[];
       /** In the order the player first picked them up. */
@@ -369,6 +376,8 @@ export type ServerMessage =
   | { t: "textHidden"; id: number }
   /** A new library tile, or a new version of one. */
   | { t: "librarySaved"; item: LibraryItem; by: number }
+  /** All ids in their new order, after a libraryMove. */
+  | { t: "libraryOrder"; ids: number[] }
   | { t: "libraryDeleted"; id: number }
   /** A new item, or a new version of one. */
   | { t: "itemSaved"; item: Item; by: number }

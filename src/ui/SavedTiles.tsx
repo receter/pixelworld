@@ -1,3 +1,4 @@
+import { useSortable } from "@dnd-kit/react/sortable";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPlus } from "@fortawesome/sharp-solid-svg-icons";
 import {
@@ -21,6 +22,7 @@ import { onEscape } from "./escape.ts";
 import styles from "./SavedTiles.module.css";
 import panel from "./SidePanel.module.css";
 import { Thumbnail } from "./Thumbnail.tsx";
+import { TileSorting } from "./TileSorting.tsx";
 import ui from "./ui.module.css";
 import { useArmed } from "./useArmed.ts";
 
@@ -45,6 +47,8 @@ interface Props {
   onUndo: () => void;
   onUpdate: (item: LibraryItem) => void;
   onSave: (name: string, kind: LibraryKind, replaces: number | null) => void;
+  /** `item` goes to where `to` is. */
+  onMove: (item: LibraryItem, to: LibraryItem) => void;
   onDelete: (item: LibraryItem) => void;
 }
 
@@ -62,6 +66,7 @@ export function SavedTiles({
   onUndo,
   onUpdate,
   onSave,
+  onMove,
   onDelete,
 }: Props) {
   const { formatMessage: t } = useIntl();
@@ -161,18 +166,23 @@ export function SavedTiles({
         </p>
       ) : (
         <>
-          <ul className={panel.libraryGrid}>
-            {items.map((item) => (
+          <TileSorting
+            className={panel.libraryGrid}
+            items={items}
+            onMove={onMove}
+          >
+            {items.map((item, index) => (
               <SavedTile
                 key={item.id}
                 item={item}
+                index={index}
                 simple={simple}
                 current={item.id === basedOn.bottom || item.id === basedOn.top}
                 onUse={() => onUse(item)}
                 onDelete={() => onDelete(item)}
               />
             ))}
-          </ul>
+          </TileSorting>
           <p className={styles.hint}>
             <FormattedMessage
               id={
@@ -180,7 +190,8 @@ export function SavedTiles({
                   ? "editor.savedHint.simple"
                   : `editor.savedHint.${filter}`
               }
-            />
+            />{" "}
+            {items.length > 1 && <FormattedMessage id="editor.savedMove" />}
           </p>
         </>
       )}
@@ -190,12 +201,14 @@ export function SavedTiles({
 
 function SavedTile({
   item,
+  index,
   simple,
   current,
   onUse,
   onDelete,
 }: {
   item: LibraryItem;
+  index: number;
   simple: boolean;
   /** The tile, or a layer of it, comes from it. */
   current: boolean;
@@ -205,6 +218,11 @@ function SavedTile({
   const { formatMessage: t } = useIntl();
   const { name, layer } = item;
   const [armed, setArmed] = useArmed();
+  const { ref, handleRef } = useSortable({
+    id: item.id,
+    index,
+    data: { name },
+  });
   const title = [
     t({ id: `library.use.${simple ? "whole" : layer}` }, { name }),
     layer !== "top" && !item.walkable && t({ id: "library.notWalkable" }),
@@ -212,10 +230,12 @@ function SavedTile({
   ];
 
   return (
-    <li className={panel.entry}>
+    <li ref={ref} className={panel.entry}>
       <button
+        ref={handleRef}
         className={`${panel.entryUse} ${current ? styles.current : ""}`}
         aria-current={current}
+        aria-roledescription={t({ id: "library.movable" })}
         onClick={onUse}
         title={title.filter(Boolean).join(" · ")}
       >
