@@ -281,6 +281,8 @@ function CellEditor({
   const [seenChanges, setSeenChanges] = useState(selectedChanges);
   const cellSize = useCellSize(tileSize);
   const canvasRef = useRef<PaintCanvasHandle>(null);
+  /** The frames that simple paints too, as they were before the stroke. */
+  const framesBefore = useRef<Pixels[]>([]);
   /** The frame being painted, per layer. */
   const [frames, setFrames] = useState<Record<Layer, number>>({
     bottom: 0,
@@ -516,23 +518,32 @@ function CellEditor({
     picture: Picture,
     pixels: Pixels,
     touched: ReadonlySet<number>,
+    restored?: ReadonlySet<number>,
   ) =>
     simple
-      ? paintEveryFrame(picture, pixels, touched)
+      ? paintEveryFrame(
+          picture,
+          pixels,
+          touched,
+          restored,
+          framesBefore.current,
+        )
       : withFrame(picture, frame, pixels);
   const otherFrames = () =>
     (simple && currentPicture()?.animation?.frames) || [];
 
-  const paint: OnPaint = (pixels, undoStep, touched) => {
+  const paint: OnPaint = (pixels, undoStep, touched, restored) => {
+    if (undoStep) framesBefore.current = otherFrames();
     if (view === "hitbox") return change(pixelsToHitbox(pixels), undoStep);
     const content = contentOrNew();
     if (view === "bottom") {
-      return change(painted(content, pixels, touched), undoStep);
+      return change(painted(content, pixels, touched, restored), undoStep);
     }
     const top = content.top
       ? topContent(content.top)
       : { pixels, hideWhenUnder: newTopHides, animation: null };
-    change({ top: { ...top, ...painted(top, pixels, touched) } }, undoStep);
+    const next = painted(top, pixels, touched, restored);
+    change({ top: { ...top, ...next } }, undoStep);
   };
 
   /** The color of a pixel of this tile or, outside of it, of a neighboring one. */

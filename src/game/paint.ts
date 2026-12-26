@@ -116,6 +116,63 @@ export function drawLine(
   return next;
 }
 
+/** The way of a thin stroke, with the color each pixel had if it was painted there. */
+export type Trail = (Point & { old: Rgba | null })[];
+
+/**
+ * Like `drawLine` with a brush of one pixel, but keeps the stroke one pixel wide
+ * ("pixel-perfect"): where it goes around a corner, as in every step of a
+ * hand-drawn diagonal, the pixel in the corner gets its old color back once the
+ * next one is painted. Takes those out of `touched` and adds them to `restored`.
+ * `trail` is where the stroke has been and is continued.
+ */
+export function drawThinLine(
+  pixels: Pixels,
+  from: Point,
+  to: Point,
+  change: (color: Rgba) => Rgba,
+  touched: Set<number>,
+  trail: Trail,
+  restored: Set<number>,
+  allowed?: Allowed,
+): Pixels {
+  const next = pixels.slice();
+  const size = sizeOf(next);
+  for (const { x, y } of linePoints(from, to)) {
+    const last = trail.at(-1);
+    // Every line starts where the one before it ended.
+    if (last?.x === x && last.y === y) continue;
+    const before = trail.at(-2);
+    // Without an old color, the stroke was there before and needs the pixel.
+    if (before && last?.old && isCorner(before, last, { x, y })) {
+      const index = last.y * size + last.x;
+      setPixel(next, size, last.x, last.y, last.old);
+      touched.delete(index);
+      restored.add(index);
+      trail.pop();
+    }
+    const inside = x >= 0 && y >= 0 && x < size && y < size;
+    const index = y * size + x;
+    let old: Rgba | null = null;
+    if (inside && !touched.has(index) && (!allowed || allowed(x, y))) {
+      old = colorAt(next, { x, y });
+      touched.add(index);
+      setPixel(next, size, x, y, change(old));
+    }
+    trail.push({ x, y, old });
+  }
+  return next;
+}
+
+/** Whether `b` is next to both, while `a` and `c` already touch diagonally. */
+function isCorner(a: Point, b: Point, c: Point) {
+  return (
+    Math.abs(a.x - c.x) === 1 &&
+    Math.abs(a.y - c.y) === 1 &&
+    ((b.x === a.x && b.y === c.y) || (b.x === c.x && b.y === a.y))
+  );
+}
+
 /** The points of a line from one to the other (Bresenham), both included. */
 export function linePoints(from: Point, to: Point): Point[] {
   const points: Point[] = [];

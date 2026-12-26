@@ -57,12 +57,14 @@ export function scaleRange({ width, height }: Picture, tileSize: number) {
 /**
  * `newStep` is false for everything that belongs to the previous undo step.
  * `touched` are the indexes of the pixels painted in this stroke, also those
- * that already looked like that.
+ * that already looked like that. `restored` are those the stroke had painted and
+ * now took back.
  */
 export type OnPaint = (
   pixels: Pixels,
   newStep: boolean,
   touched: ReadonlySet<number>,
+  restored?: ReadonlySet<number>,
 ) => void;
 
 interface Options {

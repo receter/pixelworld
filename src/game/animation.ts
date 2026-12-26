@@ -54,15 +54,26 @@ export function canvasAt(
  * The layer with `next` as its first frame, and the pixels that were painted
  * for it (`touched`) in all other frames too, for painting without choosing a
  * frame. Not only the ones that changed: the other frames can look different.
+ * Pixels the stroke took back (`restored`) get what they had in `framesBefore`,
+ * the other frames before the stroke.
  */
 export function paintEveryFrame(
   layer: { pixels: Pixels; animation: AnimationContent | null },
   next: Pixels,
   touched: ReadonlySet<number>,
+  restored: ReadonlySet<number> = new Set(),
+  framesBefore: Pixels[] = [],
 ): { pixels: Pixels; animation: AnimationContent | null } {
   const { animation } = layer;
   if (!animation) return { pixels: next, animation };
   const frames = animation.frames.map((frame) => frame.slice());
+  for (const index of restored) {
+    const i = index * 4;
+    frames.forEach((frame, n) => {
+      const before = framesBefore.at(n);
+      if (before) frame.set(before.subarray(i, i + 4), i);
+    });
+  }
   for (const index of touched) {
     const i = index * 4;
     for (const frame of frames) frame.set(next.subarray(i, i + 4), i);

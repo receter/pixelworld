@@ -212,7 +212,9 @@ and lighten (`L`) are for shadows and light; the layer above also has an eraser 
 because only it can be transparent. These three have a strength instead of a color,
 and change every pixel once per stroke. Draw, erase, darken and lighten each have
 their own brush, round or square and 1 to 16 pixels wide; `[` and `]` or the scroll
-wheel over the canvas make it smaller and larger.
+wheel over the canvas make it smaller and larger. Drawing with one pixel keeps the line
+one pixel wide: the extra pixels in the steps of a diagonal disappear while you draw. For
+a square corner, start a new stroke there.
 Select (`M`) drags out a rectangle; `Ctrl+A` selects everything. Drag the selection to
 move it: above it leaves a hole, on the ground, which can't have holes,
 the original stays. While something is selected, painting and filling started inside it

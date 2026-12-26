@@ -21,12 +21,14 @@ import {
   brushPixels,
   differAt,
   drawLine,
+  drawThinLine,
   fillLine,
   floodFill,
   isInside,
   type Pixels,
   type Point,
   regionBetween,
+  type Trail,
 } from "../game/paint.ts";
 import type { Rgba } from "../game/pixels.ts";
 import { drawFrame, drawGrid, drawGuide, drawOutline } from "./canvasMarks.ts";
@@ -130,6 +132,8 @@ export function PaintCanvas({
     at: Point;
     touched: Set<number>;
     allowed?: Allowed;
+    /** The way of the thin pencil, empty while it has another size. */
+    trail: Trail;
     /** Dragging the fill tool, and whether it has made its undo step. */
     fill?: { stepped: boolean };
   } | null>(null);
@@ -182,6 +186,38 @@ export function PaintCanvas({
     after !== before ||
     !!getOthers?.().some((other) => differAt(other, after, touched));
 
+  /** Continues the stroke with the brush. */
+  const paintLine = (from: Point, to: Point, newStep: boolean) => {
+    const current = stroke.current;
+    if (!current) return;
+    const { touched, allowed, trail } = current;
+    const before = getPixels();
+    const { change } = tools;
+    // A solid area is better without gaps, so a mask keeps its corners.
+    if (tool === "pencil" && tools.mode !== "mask" && brushSize === 1) {
+      const restored = new Set<number>();
+      const pixels = drawThinLine(
+        before,
+        from,
+        to,
+        change,
+        touched,
+        trail,
+        restored,
+        allowed,
+      );
+      onPaint(pixels, newStep, touched, restored);
+      return;
+    }
+    // The size can change while painting.
+    current.trail = [];
+    onPaint(
+      drawLine(before, from, to, brush(), change, touched, allowed),
+      newStep,
+      touched,
+    );
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     const { point, onTile } = pointAt(event);
     event.preventDefault();
@@ -230,17 +266,14 @@ export function PaintCanvas({
         at: point,
         touched,
         allowed,
+        trail: [],
         fill: { stepped },
       };
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    stroke.current = { at: point, touched, allowed };
-    onPaint(
-      drawLine(before, point, point, brush(), tools.change, touched, allowed),
-      true,
-      touched,
-    );
+    stroke.current = { at: point, touched, allowed, trail: [] };
+    paintLine(point, point, true);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -276,11 +309,7 @@ export function PaintCanvas({
       return;
     }
     // The whole stroke is one undo step, made by its first pixel.
-    onPaint(
-      drawLine(getPixels(), at, point, brush(), tools.change, touched, allowed),
-      false,
-      touched,
-    );
+    paintLine(at, point, false);
   };
 
   const endStroke = () => {
