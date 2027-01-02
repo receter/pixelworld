@@ -25,9 +25,9 @@
     "openid-client": "^6.9.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-intl": "^12.2.3",
+    "react-intl": "^12.2.4",
     "sirv": "^3.0.2",
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
